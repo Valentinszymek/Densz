@@ -25,13 +25,25 @@ import { requireActiveSubscription } from "../middleware/requireActiveSubscripti
 import { attachTenantDb, type RequestConTenantDb } from "../middleware/tenantDb";
 import { requirePermission } from "../middleware/requirePermission";
 import { requireProteccion } from "../middleware/requireProteccion";
-import { generarResumenOdontologoWeb, generarResumenClinicaWeb, descargarPdfResumenWeb } from "../cuentasWeb";
+import {
+  generarResumenOdontologoWeb,
+  generarResumenClinicaWeb,
+  descargarPdfResumenWeb,
+  generarResumenesLoteWeb
+} from "../cuentasWeb";
 
 const esquemaId = z.coerce.number().int().positive();
 const esquemaPeriodo = z.object({
   anio: z.coerce.number().int().positive(),
   mes: z.coerce.number().int().min(1).max(12)
 });
+
+// "Generar resumen mensual de los seleccionados" (Cuentas) — ver
+// generarResumenesLoteWeb en cuentasWeb.ts para el tope real (300).
+const esquemaItemsLote = z
+  .array(z.object({ tipo: z.enum(["odontologo", "clinica"]), id: z.number().int().positive() }))
+  .min(1, "Seleccioná al menos un odontólogo o una clínica.")
+  .max(300, "No se puede generar más de 300 resúmenes de una vez.");
 
 /**
  * Equivalente de src/main/ipc/cuentas.ipc.ts (Cuentas). Reutiliza sin
@@ -254,6 +266,44 @@ export function crearRouterCuentas(db: Pool): Router {
         detalle: { anio: periodo.anio, mes: periodo.mes, resumenIds: resumenes.map((r) => r.id) }
       });
       res.status(201).json(resumenes);
+    } catch (err) {
+      const error = traducirErrorPostgres(err);
+      res.status(400).json({ error: error.message });
+    }
+  });
+
+  // "Generar resumen mensual de los seleccionados" en Cuentas — SIEMPRE
+  // el mes real de hoy (nunca se elige otro acá, a propósito: pedido
+  // explícito). Un solo ZIP con un PDF por cada uno; si alguno falla no
+  // frena a los demás (ver generarResumenesLoteWeb). Auditado UNA vez
+  // por la tanda entera (no uno por generación — cada generación
+  // individual que sí salió bien ya quedó auditada adentro de
+  // generarResumenOdontologoWeb/ClinicaWeb vía la auditoría normal? No:
+  // esas NO auditan por su cuenta, la auditoría la arma siempre quien
+  // llama — ver las dos rutas de arriba — así que acá se arma una sola
+  // entrada de auditoría resumiendo toda la tanda).
+  router.post("/resumenes/lote", ...requiereCuentas, async (req, res) => {
+    const db = (req as unknown as RequestConTenantDb).db;
+    try {
+      const items = esquemaItemsLote.parse(req.body.items);
+      const usuarioId = (req as unknown as RequestConSesion).sesion.usuarioId;
+      const resultado = await generarResumenesLoteWeb(db, items, usuarioId);
+      await registrarAuditoria(db, {
+        usuarioId,
+        accion: "generar_resumen_mensual_lote",
+        entidad: "cuentas",
+        entidadId: null,
+        detalle: {
+          pedidos: items.length,
+          generados: resultado.generados,
+          fallidos: resultado.fallidos
+        }
+      });
+      const ahora = new Date();
+      const nombreZip = `resumenes-mensuales-${ahora.getUTCFullYear()}-${String(ahora.getUTCMonth() + 1).padStart(2, "0")}.zip`;
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${nombreZip}"`);
+      res.send(resultado.zip);
     } catch (err) {
       const error = traducirErrorPostgres(err);
       res.status(400).json({ error: error.message });

@@ -1,7 +1,8 @@
-import { ipcMain } from "electron";
+import { ipcMain, dialog, shell } from "electron";
+import fs from "node:fs";
 import { apiClient } from "../services/apiClient";
 import { abrirPdfDescargado } from "../services/pdfLocalViewer";
-import { IPC_CHANNELS, type PeriodoMesDto } from "../../shared/types/ipc-contracts";
+import { IPC_CHANNELS, type PeriodoMesDto, type ItemLoteResumenDto } from "../../shared/types/ipc-contracts";
 
 export function registrarHandlersCuentas(): void {
   ipcMain.handle(
@@ -50,4 +51,25 @@ export function registrarHandlersCuentas(): void {
   ipcMain.handle(IPC_CHANNELS.CUENTAS_VER_PDF_RESUMEN, (_e, resumenId: number) =>
     abrirPdfDescargado(`/cuentas/resumenes/${resumenId}/pdf`, `resumen-${resumenId}.pdf`, "Resumen mensual")
   );
+
+  // "Generar resumen mensual de los seleccionados" — mismo criterio que
+  // export.ipc.ts: el diálogo nativo de "Guardar como" va ANTES de pedirle
+  // nada al servidor, así nunca se genera (ni se descarga) un ZIP entero
+  // si la persona cancela.
+  ipcMain.handle(IPC_CHANNELS.CUENTAS_GENERAR_RESUMENES_LOTE, async (_e, items: ItemLoteResumenDto[]) => {
+    const ahora = new Date();
+    const nombreSugerido = `resumenes-mensuales-${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}.zip`;
+    const resultado = await dialog.showSaveDialog({
+      title: "Guardar resúmenes mensuales",
+      defaultPath: nombreSugerido,
+      filters: [{ name: "ZIP", extensions: ["zip"] }]
+    });
+    if (resultado.canceled || !resultado.filePath) return null;
+
+    const { buffer } = await apiClient.postBuffer("/cuentas/resumenes/lote", { items });
+    fs.writeFileSync(resultado.filePath, buffer);
+
+    shell.showItemInFolder(resultado.filePath);
+    return resultado.filePath;
+  });
 }

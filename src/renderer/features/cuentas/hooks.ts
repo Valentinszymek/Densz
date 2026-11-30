@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "../../store/toastStore";
-import type { PeriodoMesDto } from "@shared/types/ipc-contracts";
+import type { PeriodoMesDto, ItemLoteResumenDto } from "@shared/types/ipc-contracts";
 
 const CLAVE = "cuentas";
 
@@ -146,5 +146,16 @@ export function useImprimirEstadoDeCuentaClinica() {
       toast({ titulo: "Resumen mensual generado", tono: "exito" });
     },
     onError: (e: unknown) => toast({ titulo: "No se pudo generar el resumen mensual", descripcion: String(e), tono: "error" })
+  });
+}
+
+export function useGenerarResumenesLote() {
+  return useMutation({
+    mutationFn: (items: ItemLoteResumenDto[]) => window.densz.cuentasGenerarResumenesLote(items),
+    onSuccess: (resultado) => {
+      if (resultado === null) return; // Canceló el diálogo de guardar (solo escritorio) — no es un error.
+      toast({ titulo: "Resúmenes generados", descripcion: "Revisá el ZIP descargado — si alguno falló, lo avisa adentro.", tono: "exito" });
+    },
+    onError: (e: unknown) => toast({ titulo: "No se pudieron generar los resúmenes", descripcion: String(e), tono: "error" })
   });
 }

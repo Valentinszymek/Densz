@@ -337,6 +337,23 @@ export const webApi: DenszApi = {
   // blob local — nunca una URL pública de Supabase.
   cuentasVerPdfResumen: (resumenId) => abrirPdfEnNuevaPestana(() => getBlob(`/cuentas/resumenes/${resumenId}/pdf`)),
 
+  // "Generar resumen mensual de los seleccionados" — un único ZIP (POST,
+  // igual patrón que exportGenerar/postBlob), descargado directo como
+  // cualquier archivo del navegador. El nombre real lo manda el servidor
+  // (Content-Disposition), nunca se arma del lado del cliente.
+  cuentasGenerarResumenesLote: async (items) => {
+    const { blob, nombreArchivo } = await postBlob("/cuentas/resumenes/lote", { items });
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement("a");
+    enlace.href = url;
+    enlace.download = nombreArchivo;
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+    URL.revokeObjectURL(url);
+    return nombreArchivo;
+  },
+
   // Backups: sin equivalente web (ver auditoría de frontend) — quedan
   // pendientes a propósito, no se van a conectar nunca del mismo modo.
   backupsListar: pendiente("backupsListar"),

@@ -286,6 +286,7 @@ type SinImplementarAca =
   | "comprobantesVerPdf"
   | "comprobantesImprimir"
   | "cuentasVerPdfResumen"
+  | "cuentasGenerarResumenesLote"
   | "listaPreciosVerPdf"
   | "exportGenerar"
   | "impresoraListar"

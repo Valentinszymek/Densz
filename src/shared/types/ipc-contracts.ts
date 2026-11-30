@@ -161,6 +161,7 @@ export const IPC_CHANNELS = {
   CUENTAS_LISTAR_RESUMENES: "cuentas:listarResumenes",
   CUENTAS_LISTAR_RESUMENES_CLINICA: "cuentas:listarResumenesClinica",
   CUENTAS_VER_PDF_RESUMEN: "cuentas:verPdfResumen",
+  CUENTAS_GENERAR_RESUMENES_LOTE: "cuentas:generarResumenesLote",
   /** A propósito NUNCA protegido por contraseña: solo devuelve un booleano
    * (nunca un importe) y lo usa Nuevo Trabajo para la advertencia de "esta
    * cuenta tiene pagos registrados" al editar una OT facturada — no tiene
@@ -467,6 +468,13 @@ export interface DenszApi {
   cuentasListarResumenes: (odontologoId: number) => Promise<ResumenMensual[]>;
   cuentasListarResumenesClinica: (clinicaId: number) => Promise<ResumenMensual[]>;
   cuentasVerPdfResumen: (resumenId: number) => Promise<void>;
+  /** "Generar resumen mensual de los seleccionados" en Cuentas — siempre
+   * el mes real de hoy, para todos los que se pasen (odontólogos y/o
+   * clínicas mezclados). Descarga un único ZIP (uno por cada uno, ya
+   * nombrado); si alguno falla no frena a los demás. En la web devuelve
+   * el nombre del archivo descargado; en escritorio, la ruta donde se
+   * guardó (o `null` si se canceló el diálogo de guardar). */
+  cuentasGenerarResumenesLote: (items: ItemLoteResumenDto[]) => Promise<string | null>;
   cuentasTienePagos: (titular: { odontologoId?: number | null; clinicaId?: number | null }) => Promise<boolean>;
 
   pagosListar: (odontologoId: number) => Promise<Pago[]>;
@@ -615,6 +623,13 @@ export interface ConfigBackupsDto {
   frecuenciaHoras: number;
   cantidadConservar: number;
   minimoConservar: number;
+}
+
+/** Un odontólogo o una clínica seleccionados para "Generar resumen
+ * mensual de los seleccionados" — ver cuentasGenerarResumenesLote. */
+export interface ItemLoteResumenDto {
+  tipo: "odontologo" | "clinica";
+  id: number;
 }
 
 export interface PeriodoMesDto {

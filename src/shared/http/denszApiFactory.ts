@@ -50,6 +50,7 @@ export type MetodosEspecificosPorPlataforma =
   | "comprobantesVerPdf"
   | "comprobantesImprimir"
   | "cuentasVerPdfResumen"
+  | "cuentasGenerarResumenesLote"
   | "listaPreciosVerPdf"
   | "exportGenerar"
   | "impresoraListar"

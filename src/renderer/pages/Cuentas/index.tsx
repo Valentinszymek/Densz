@@ -1,19 +1,31 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Landmark, Building2, Search } from "lucide-react";
+import { Landmark, Building2, Search, FileDown } from "lucide-react";
 import { PageHeader } from "../../components/layout/PageHeader";
 import { Table, Thead, Tbody, Tr, Th, Td } from "../../components/ui/Table";
 import { Input } from "../../components/ui/Input";
+import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { useSaldosPorMesTodos, useSaldosPorMesTodasClinicas } from "../../features/cuentas/hooks";
+import { useSaldosPorMesTodos, useSaldosPorMesTodasClinicas, useGenerarResumenesLote } from "../../features/cuentas/hooks";
 import { formatearMoneda } from "../../lib/format";
+import type { ItemLoteResumenDto } from "@shared/types/ipc-contracts";
+
+function claveItem(item: ItemLoteResumenDto): string {
+  return `${item.tipo}:${item.id}`;
+}
 
 export default function Cuentas() {
   const navigate = useNavigate();
   const { data: saldos, isLoading } = useSaldosPorMesTodos();
   const { data: saldosClinicas, isLoading: cargandoClinicas } = useSaldosPorMesTodasClinicas();
   const [busqueda, setBusqueda] = useState("");
+  // Una sola selección para odontólogos y clínicas mezclados (pedido
+  // explícito, 2026-11-30) — "Generar resumen mensual de los
+  // seleccionados" los junta a todos en un único ZIP, sin importar de
+  // qué tabla vino cada uno.
+  const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
+  const generarLote = useGenerarResumenesLote();
 
   // Filtro de interfaz: los saldos ya vienen calculados del backend, acá
   // solo se filtra qué filas mostrar — nunca se tocan montos/DEBE/HABER.
@@ -27,21 +39,71 @@ export default function Cuentas() {
     [saldosClinicas, texto]
   );
 
+  // Todo lo que está visible ahora mismo (según la búsqueda) — lo que
+  // marca/desmarca "Seleccionar todos".
+  const itemsVisibles = useMemo<ItemLoteResumenDto[]>(() => {
+    const odontologos = (saldosFiltrados ?? []).map((s): ItemLoteResumenDto => ({ tipo: "odontologo", id: s.odontologoId }));
+    const clinicas = (saldosClinicasFiltrados ?? []).map((s): ItemLoteResumenDto => ({ tipo: "clinica", id: s.clinicaId }));
+    return [...odontologos, ...clinicas];
+  }, [saldosFiltrados, saldosClinicasFiltrados]);
+
+  const todosSeleccionados = itemsVisibles.length > 0 && itemsVisibles.every((it) => seleccionados.has(claveItem(it)));
+
+  function alternarTodos() {
+    setSeleccionados((prev) => {
+      const siguiente = new Set(prev);
+      itemsVisibles.forEach((it) => (todosSeleccionados ? siguiente.delete(claveItem(it)) : siguiente.add(claveItem(it))));
+      return siguiente;
+    });
+  }
+
+  function alternarUno(item: ItemLoteResumenDto) {
+    setSeleccionados((prev) => {
+      const siguiente = new Set(prev);
+      const clave = claveItem(item);
+      if (siguiente.has(clave)) siguiente.delete(clave);
+      else siguiente.add(clave);
+      return siguiente;
+    });
+  }
+
+  function generarSeleccionados() {
+    const items: ItemLoteResumenDto[] = Array.from(seleccionados).map((clave) => {
+      const [tipo, id] = clave.split(":");
+      return { tipo: tipo as ItemLoteResumenDto["tipo"], id: Number(id) };
+    });
+    generarLote.mutate(items);
+  }
+
   return (
     <div>
       <PageHeader
         title="Cuentas"
         description="Lo que debe cada odontólogo y cada clínica este mes, por moneda — mes anterior, mes actual y total."
+        actions={
+          seleccionados.size > 0 ? (
+            <Button onClick={generarSeleccionados} disabled={generarLote.isPending}>
+              <FileDown size={16} />
+              {generarLote.isPending ? "Generando…" : `Generar resumen mensual de los seleccionados (${seleccionados.size})`}
+            </Button>
+          ) : undefined
+        }
       />
 
-      <div className="relative max-w-sm w-full mb-4">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
-        <Input
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar odontólogo o clínica…"
-          className="pl-9"
-        />
+      <div className="flex items-center gap-4 mb-4">
+        <label className="flex items-center gap-2 text-sm text-carbon/70 select-none cursor-pointer whitespace-nowrap">
+          <input type="checkbox" checked={todosSeleccionados} onChange={alternarTodos} disabled={itemsVisibles.length === 0} />
+          Seleccionar todos
+        </label>
+        <div className="relative max-w-sm w-full">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
+          <Input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar odontólogo o clínica…"
+            className="pl-9"
+          />
+        </div>
       </div>
 
       {!isLoading && saldosFiltrados?.length === 0 && (
@@ -55,6 +117,7 @@ export default function Cuentas() {
         <Table>
           <Thead>
             <Tr>
+              <Th className="w-8"></Th>
               <Th>Odontólogo</Th>
               <Th>Mes anterior</Th>
               <Th>Mes actual</Th>
@@ -62,52 +125,14 @@ export default function Cuentas() {
             </Tr>
           </Thead>
           <Tbody>
-            {saldosFiltrados?.map((s) => (
-              <Tr key={s.odontologoId} className="cursor-pointer" onClick={() => navigate(`/cuentas/${s.odontologoId}`)}>
-                <Td className="font-medium">{s.odontologoNombre}</Td>
-                <Td className="text-carbon/60">
-                  {s.saldos.map((m) => (
-                    <div key={m.moneda}>{formatearMoneda(m.mesAnteriorCentavos, m.moneda)}</div>
-                  ))}
-                </Td>
-                <Td className="text-carbon/60">
-                  {s.saldos.map((m) => (
-                    <div key={m.moneda}>{formatearMoneda(m.mesActualCentavos, m.moneda)}</div>
-                  ))}
-                </Td>
-                <Td>
-                  <div className="flex flex-col gap-1 items-start">
-                    {s.saldos.map((m) => (
-                      <Badge key={m.moneda} tono={m.totalCentavos > 0 ? "advertencia" : "exito"}>
-                        {formatearMoneda(m.totalCentavos, m.moneda)}
-                      </Badge>
-                    ))}
-                  </div>
-                </Td>
-              </Tr>
-            ))}
-          </Tbody>
-        </Table>
-      )}
-
-      {saldosClinicasFiltrados && saldosClinicasFiltrados.length > 0 && (
-        <>
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-carbon/40 mt-8 mb-2">
-            <Building2 size={13} /> Clínicas
-          </p>
-          <Table>
-            <Thead>
-              <Tr>
-                <Th>Clínica</Th>
-                <Th>Mes anterior</Th>
-                <Th>Mes actual</Th>
-                <Th>Total</Th>
-              </Tr>
-            </Thead>
-            <Tbody>
-              {saldosClinicasFiltrados?.map((s) => (
-                <Tr key={s.clinicaId} className="cursor-pointer" onClick={() => navigate(`/cuentas/clinica/${s.clinicaId}`)}>
-                  <Td className="font-medium">{s.clinicaNombre}</Td>
+            {saldosFiltrados?.map((s) => {
+              const item: ItemLoteResumenDto = { tipo: "odontologo", id: s.odontologoId };
+              return (
+                <Tr key={s.odontologoId} className="cursor-pointer" onClick={() => navigate(`/cuentas/${s.odontologoId}`)}>
+                  <Td onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" checked={seleccionados.has(claveItem(item))} onChange={() => alternarUno(item)} />
+                  </Td>
+                  <Td className="font-medium">{s.odontologoNombre}</Td>
                   <Td className="text-carbon/60">
                     {s.saldos.map((m) => (
                       <div key={m.moneda}>{formatearMoneda(m.mesAnteriorCentavos, m.moneda)}</div>
@@ -128,7 +153,58 @@ export default function Cuentas() {
                     </div>
                   </Td>
                 </Tr>
-              ))}
+              );
+            })}
+          </Tbody>
+        </Table>
+      )}
+
+      {saldosClinicasFiltrados && saldosClinicasFiltrados.length > 0 && (
+        <>
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-carbon/40 mt-8 mb-2">
+            <Building2 size={13} /> Clínicas
+          </p>
+          <Table>
+            <Thead>
+              <Tr>
+                <Th className="w-8"></Th>
+                <Th>Clínica</Th>
+                <Th>Mes anterior</Th>
+                <Th>Mes actual</Th>
+                <Th>Total</Th>
+              </Tr>
+            </Thead>
+            <Tbody>
+              {saldosClinicasFiltrados?.map((s) => {
+                const item: ItemLoteResumenDto = { tipo: "clinica", id: s.clinicaId };
+                return (
+                  <Tr key={s.clinicaId} className="cursor-pointer" onClick={() => navigate(`/cuentas/clinica/${s.clinicaId}`)}>
+                    <Td onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={seleccionados.has(claveItem(item))} onChange={() => alternarUno(item)} />
+                    </Td>
+                    <Td className="font-medium">{s.clinicaNombre}</Td>
+                    <Td className="text-carbon/60">
+                      {s.saldos.map((m) => (
+                        <div key={m.moneda}>{formatearMoneda(m.mesAnteriorCentavos, m.moneda)}</div>
+                      ))}
+                    </Td>
+                    <Td className="text-carbon/60">
+                      {s.saldos.map((m) => (
+                        <div key={m.moneda}>{formatearMoneda(m.mesActualCentavos, m.moneda)}</div>
+                      ))}
+                    </Td>
+                    <Td>
+                      <div className="flex flex-col gap-1 items-start">
+                        {s.saldos.map((m) => (
+                          <Badge key={m.moneda} tono={m.totalCentavos > 0 ? "advertencia" : "exito"}>
+                            {formatearMoneda(m.totalCentavos, m.moneda)}
+                          </Badge>
+                        ))}
+                      </div>
+                    </Td>
+                  </Tr>
+                );
+              })}
             </Tbody>
           </Table>
         </>

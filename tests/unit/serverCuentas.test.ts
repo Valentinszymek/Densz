@@ -18,6 +18,16 @@ import { crearSesionHttp, destruirSesionHttp, bloquearProteccionHttp, COOKIE_SES
 
 const pdfFalso = async () => {};
 
+/** Supertest no trae un parser propio para "application/zip" (a
+ * diferencia de "application/pdf", que sí reconoce) — sin esto, `res.body`
+ * queda en `{}` en vez del Buffer real. Fuerza la lectura binaria cruda,
+ * sin importar el Content-Type. */
+function parseBinario(res: NodeJS.ReadableStream, callback: (err: Error | null, body: Buffer) => void): void {
+  const partes: Buffer[] = [];
+  res.on("data", (chunk: Buffer) => partes.push(chunk));
+  res.on("end", () => callback(null, Buffer.concat(partes)));
+}
+
 // Fase 8D: las rutas de generar-resumen ahora suben el PDF a Storage vía
 // cuentasWeb.ts (ver cuentasWebStorage.test.ts para esa lógica en detalle,
 // con todos los escenarios de error). Acá se mockea storage.ts para que
@@ -291,6 +301,67 @@ describe("HTTP /cuentas", () => {
       (r: { anio: number; mes: number }) => r.anio === ANIO_TEST && r.mes === MES_TEST
     );
     expect(idsDeEstePeriodo.length).toBeGreaterThanOrEqual(2);
+  });
+
+  // --- "Generar resumen mensual de los seleccionados" (pedido 2026-11-30) ---
+  describe("POST /cuentas/resumenes/lote", () => {
+    it("genera un ZIP real (odontólogo + clínica mezclados) con el Content-Disposition correcto", async () => {
+      const res = await request(app)
+        .post("/cuentas/resumenes/lote")
+        .set("Cookie", cookieAdmin)
+        .buffer(true)
+        .parse(parseBinario)
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }] });
+
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toBe("application/zip");
+      expect(res.headers["content-disposition"]).toMatch(/^attachment; filename="resumenes-mensuales-\d{4}-\d{2}\.zip"$/);
+      expect(res.body.length).toBeGreaterThan(0);
+    });
+
+    it("sin sesión, rechaza (401) y nunca llega a generar nada", async () => {
+      const res = await request(app)
+        .post("/cuentas/resumenes/lote")
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }] });
+      expect(res.status).toBe(401);
+    });
+
+    it("sin el permiso de Cuentas, rechaza (403)", async () => {
+      const res = await request(app)
+        .post("/cuentas/resumenes/lote")
+        .set("Cookie", cookieSinPermiso)
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }] });
+      expect(res.status).toBe(403);
+    });
+
+    it("rechaza (400) una selección vacía, con un mensaje claro", async () => {
+      const res = await request(app).post("/cuentas/resumenes/lote").set("Cookie", cookieAdmin).send({ items: [] });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/seleccion/i);
+    });
+
+    it("si uno de los seleccionados no existe, el resto igual se genera (sigue devolviendo 200 con el ZIP)", async () => {
+      const res = await request(app)
+        .post("/cuentas/resumenes/lote")
+        .set("Cookie", cookieAdmin)
+        .buffer(true)
+        .parse(parseBinario)
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "odontologo", id: 999999999 }] });
+
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toBe("application/zip");
+      expect(res.body.length).toBeGreaterThan(0);
+    });
+
+    it("queda auditado como una sola entrada por toda la tanda (no una por cada resumen generado)", async () => {
+      const antes = await ctx.db.query("SELECT COUNT(*) c FROM auditoria WHERE accion = 'generar_resumen_mensual_lote'");
+      await request(app)
+        .post("/cuentas/resumenes/lote")
+        .set("Cookie", cookieAdmin)
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }] });
+      const despues = await ctx.db.query("SELECT COUNT(*) c FROM auditoria WHERE accion = 'generar_resumen_mensual_lote'");
+      expect(Number(despues.rows[0].c)).toBe(Number(antes.rows[0].c) + 1);
+    });
   });
 
   // --- PRUEBA DE AISLAMIENTO DE SESIONES (4, 5, 6, 7, 8) ---

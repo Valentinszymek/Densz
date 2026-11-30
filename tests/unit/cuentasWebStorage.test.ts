@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import JSZip from "jszip";
 import { createTestDbConUsuario, idListaGeneral, type TestDb } from "../helpers/testDb";
 import { crearOdontologo } from "../../src/main/db/repositories/odontologosRepo";
 import { crearClinica } from "../../src/main/db/repositories/clinicasRepo";
@@ -284,5 +285,132 @@ describe("cuentasWeb (Storage con mocks — nunca toca Supabase real)", () => {
     expect(subirDocumentoMock).toHaveBeenCalledTimes(2);
     const nombres = subirDocumentoMock.mock.calls.map((c) => c[1]);
     expect(new Set(nombres).size).toBe(2); // nunca el mismo nombre de archivo
+  });
+});
+
+// "Generar resumen mensual de los seleccionados" (Cuentas, pedido
+// 2026-11-30) — mismos mocks de Storage/PDF que arriba (nunca Supabase ni
+// Puppeteer reales), describe propio para no interferir con la
+// secuencia de mock-reset de los tests de arriba.
+describe("generarResumenesLoteWeb (ZIP de varios resúmenes a la vez)", () => {
+  let ctx: TestDb & { usuarioId: number };
+  let odontologoId: number;
+  let clinicaId: number;
+
+  beforeEach(async () => {
+    subirDocumentoMock.mockReset();
+    descargarDocumentoMock.mockReset();
+    eliminarDocumentoMock.mockReset();
+    generarPdfDesdeHtmlWebMock.mockClear();
+    subirDocumentoMock.mockImplementation(async (carpeta: string, nombre: string) => `${carpeta}/${nombre}`);
+    descargarDocumentoMock.mockImplementation(async () => Buffer.from("PDF-FALSO-DE-PRUEBA"));
+
+    ctx = await createTestDbConUsuario();
+    const { db } = ctx;
+    const listaId = await idListaGeneral(db);
+    odontologoId = await crearOdontologo(db, { nombre: "Dr. Lote Test", listaPrecioId: listaId });
+    clinicaId = await crearClinica(db, { nombre: "Clínica Lote Test" });
+
+    const categoriaId = await crearCategoria(db, "CATEGORIA LOTE CUENTAS");
+    const prestacionId = await crearPrestacion(db, { categoriaId, nombre: "Prestacion Lote Cuentas" });
+    await cambiarPrecioEnLista(db, listaId, prestacionId, 300000);
+
+    const orden = await crearOrdenConPrestaciones(db, {
+      odontologoId,
+      pacienteNombreCompleto: "Paciente Lote Test",
+      fechaTrabajo: "2026-03-05",
+      prestaciones: [{ prestacionId, cantidad: 1, piezasFdi: [11] }],
+      creadoPor: ctx.usuarioId
+    });
+    await generarComprobante(db, orden.id, ctx.usuarioId, pdfFalso);
+  }, 30000);
+
+  afterEach(async () => {
+    await ctx.finalizar();
+  });
+
+  it("genera un único ZIP con un PDF por cada seleccionado (odontólogo y clínica mezclados)", async () => {
+    const { generarResumenesLoteWeb } = await import("../../src/server/cuentasWeb");
+    const resultado = await generarResumenesLoteWeb(
+      ctx.db,
+      [
+        { tipo: "odontologo", id: odontologoId },
+        { tipo: "clinica", id: clinicaId }
+      ],
+      ctx.usuarioId
+    );
+
+    expect(resultado.generados).toBe(2);
+    expect(resultado.fallidos).toHaveLength(0);
+
+    const zip = await JSZip.loadAsync(resultado.zip);
+    const archivos = Object.keys(zip.files);
+    expect(archivos).toHaveLength(2);
+    expect(archivos.some((n) => n.startsWith("Dr. Lote Test - "))).toBe(true);
+    expect(archivos.some((n) => n.startsWith("Clínica Lote Test - "))).toBe(true);
+    expect(archivos.some((n) => n.includes("AVISO"))).toBe(false);
+  });
+
+  it("si uno de los seleccionados falla, el resto se genera igual y el ZIP avisa cuál no se pudo", async () => {
+    const { generarResumenesLoteWeb } = await import("../../src/server/cuentasWeb");
+    const idInexistente = 999999999;
+
+    const resultado = await generarResumenesLoteWeb(
+      ctx.db,
+      [
+        { tipo: "odontologo", id: odontologoId },
+        { tipo: "odontologo", id: idInexistente }
+      ],
+      ctx.usuarioId
+    );
+
+    expect(resultado.generados).toBe(1);
+    expect(resultado.fallidos).toHaveLength(1);
+    expect(resultado.fallidos[0]).toMatchObject({ tipo: "odontologo", id: idInexistente });
+
+    const zip = await JSZip.loadAsync(resultado.zip);
+    const archivos = Object.keys(zip.files);
+    expect(archivos.some((n) => n.startsWith("Dr. Lote Test - "))).toBe(true);
+    expect(archivos.some((n) => n.includes("AVISO"))).toBe(true);
+  });
+
+  it("rechaza una selección vacía con un mensaje claro, sin llamar a Storage ni a Puppeteer", async () => {
+    const { generarResumenesLoteWeb } = await import("../../src/server/cuentasWeb");
+    await expect(generarResumenesLoteWeb(ctx.db, [], ctx.usuarioId)).rejects.toThrow(/seleccion/i);
+    expect(subirDocumentoMock).not.toHaveBeenCalled();
+    expect(generarPdfDesdeHtmlWebMock).not.toHaveBeenCalled();
+  });
+
+  it("dos titulares con el mismo nombre quedan como archivos separados dentro del ZIP (nunca se pisan)", async () => {
+    const { db } = ctx;
+    const listaId = await idListaGeneral(db);
+    const otroOdontologoMismoNombre = await crearOdontologo(db, { nombre: "Dr. Lote Test", listaPrecioId: listaId });
+    const categoriaId = await crearCategoria(db, "CATEGORIA LOTE CUENTAS 2");
+    const prestacionId = await crearPrestacion(db, { categoriaId, nombre: "Prestacion Lote Cuentas 2" });
+    await cambiarPrecioEnLista(db, listaId, prestacionId, 100000);
+    const orden = await crearOrdenConPrestaciones(db, {
+      odontologoId: otroOdontologoMismoNombre,
+      pacienteNombreCompleto: "Otro Paciente",
+      fechaTrabajo: "2026-03-06",
+      prestaciones: [{ prestacionId, cantidad: 1, piezasFdi: [12] }],
+      creadoPor: ctx.usuarioId
+    });
+    await generarComprobante(db, orden.id, ctx.usuarioId, pdfFalso);
+
+    const { generarResumenesLoteWeb } = await import("../../src/server/cuentasWeb");
+    const resultado = await generarResumenesLoteWeb(
+      ctx.db,
+      [
+        { tipo: "odontologo", id: odontologoId },
+        { tipo: "odontologo", id: otroOdontologoMismoNombre }
+      ],
+      ctx.usuarioId
+    );
+
+    expect(resultado.generados).toBe(2);
+    const zip = await JSZip.loadAsync(resultado.zip);
+    const archivos = Object.keys(zip.files);
+    expect(archivos).toHaveLength(2);
+    expect(new Set(archivos).size).toBe(2); // nunca el mismo nombre de archivo
   });
 });

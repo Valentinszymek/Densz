@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
+import JSZip from "jszip";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../main/db/withTransaction";
 import { generarPdfEstadoCuenta, generarPdfEstadoCuentaClinica } from "../main/services/cuentaService";
@@ -8,6 +9,8 @@ import {
   obtenerResumenMensual,
   eliminarResumenMensual
 } from "../main/db/repositories/resumenesMensualesRepo";
+import { obtenerOdontologo } from "../main/db/repositories/odontologosRepo";
+import { obtenerClinica } from "../main/db/repositories/clinicasRepo";
 import { DenszError } from "../main/utils/errors";
 import type { ResumenMensual } from "../shared/types/entities";
 import { generarPdfDesdeHtmlWeb } from "./pdf";
@@ -177,4 +180,119 @@ export async function descargarPdfResumenWeb(db: Pool | PoolClient, resumenId: n
     throw new DenszError("El PDF de este resumen todavía no está disponible para descargar desde la web.");
   }
   return descargarDocumento(resumen.pdfPath);
+}
+
+const NOMBRES_MES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+];
+
+/** Nombre de archivo seguro a partir del nombre real (puede traer tildes,
+ * espacios, etc. — todo eso queda igual; solo se sacan los caracteres que
+ * ni Windows ni Storage aceptan en un nombre de archivo). */
+function nombreArchivoSeguro(texto: string): string {
+  return texto.replace(/[/\\:*?"<>|]/g, "").trim();
+}
+
+export interface ItemLoteResumen {
+  tipo: "odontologo" | "clinica";
+  id: number;
+}
+
+export interface ResultadoLoteResumenes {
+  zip: Buffer;
+  generados: number;
+  fallidos: Array<{ tipo: "odontologo" | "clinica"; id: number; nombre: string; error: string }>;
+}
+
+/** Tope defensivo — ninguna selección real de Cuentas se va a acercar a
+ * esto, es solo para no dejar que un pedido mal armado intente generar
+ * una cantidad absurda de PDFs de una sola vez. */
+const MAX_ITEMS_LOTE = 300;
+
+/**
+ * Genera el resumen mensual de VARIOS odontólogos/clínicas de una — el
+ * mismo mes para todos, siempre el real de hoy — y devuelve un único ZIP
+ * con un PDF por cada uno, ya nombrado "Nombre - Mes Año.pdf". Reutiliza
+ * SIN modificar generarResumenOdontologoWeb/generarResumenClinicaWeb (el
+ * mismo camino, ya probado, que usa "Generar resumen" de a uno) — esto
+ * solo los recorre y los junta.
+ *
+ * Uno por uno, NUNCA en paralelo: cada generación ya es pesada (PDF real
+ * con Puppeteer + subida a Storage) y comparte la única conexión de este
+ * pedido (ver attachTenantDb) — ver el mismo motivo, a otra escala, en
+ * listarSaldosPorMesTodosOdontologos (2026-11-30).
+ *
+ * Si UNO falla, nunca frena a los demás: se anota en `fallidos` (con el
+ * motivo) y se sigue con el resto. Nunca borra ni toca ningún resumen ya
+ * generado antes de esta tanda — cada generación es independiente y
+ * aditiva, igual que generar uno solo.
+ */
+export async function generarResumenesLoteWeb(
+  db: Pool | PoolClient,
+  items: ItemLoteResumen[],
+  usuarioId: number
+): Promise<ResultadoLoteResumenes> {
+  if (items.length === 0) {
+    throw new DenszError("Seleccioná al menos un odontólogo o una clínica.");
+  }
+  if (items.length > MAX_ITEMS_LOTE) {
+    throw new DenszError(`No se puede generar más de ${MAX_ITEMS_LOTE} resúmenes de una vez.`);
+  }
+
+  const ahora = new Date();
+  const anio = ahora.getUTCFullYear();
+  const mes = ahora.getUTCMonth() + 1;
+  const etiquetaPeriodo = `${NOMBRES_MES[mes - 1]} ${anio}`;
+
+  const zip = new JSZip();
+  const fallidos: ResultadoLoteResumenes["fallidos"] = [];
+  let generados = 0;
+  const nombresUsados = new Map<string, number>();
+
+  for (const item of items) {
+    let nombre = `${item.tipo === "clinica" ? "Clínica" : "Odontólogo"} #${item.id}`;
+    try {
+      if (item.tipo === "clinica") {
+        const clinica = await obtenerClinica(db, item.id);
+        if (!clinica) throw new DenszError("La clínica no existe.");
+        nombre = clinica.nombre;
+        const resumenes = await generarResumenClinicaWeb(db, item.id, anio, mes, usuarioId);
+        const pdf = await descargarPdfResumenWeb(db, resumenes[0].id);
+        agregarAlZip(zip, nombre, etiquetaPeriodo, pdf, nombresUsados);
+      } else {
+        const odontologo = await obtenerOdontologo(db, item.id);
+        if (!odontologo) throw new DenszError("El odontólogo no existe.");
+        nombre = odontologo.nombre;
+        const resumenes = await generarResumenOdontologoWeb(db, item.id, anio, mes, usuarioId);
+        const pdf = await descargarPdfResumenWeb(db, resumenes[0].id);
+        agregarAlZip(zip, nombre, etiquetaPeriodo, pdf, nombresUsados);
+      }
+      generados++;
+    } catch (err) {
+      fallidos.push({ tipo: item.tipo, id: item.id, nombre, error: err instanceof Error ? err.message : "Error desconocido." });
+    }
+  }
+
+  if (fallidos.length > 0) {
+    const texto = fallidos.map((f) => `- ${f.nombre}: ${f.error}`).join("\n");
+    zip.file(
+      "AVISO - resúmenes que no se pudieron generar.txt",
+      `Estos no se generaron (el resto del ZIP sí está completo) — podés reintentarlos sueltos desde Cuentas:\n\n${texto}\n`
+    );
+  }
+
+  const bufferZip = await zip.generateAsync({ type: "nodebuffer" });
+  return { zip: bufferZip, generados, fallidos };
+}
+
+/** Agrega el PDF al ZIP con un nombre legible — si dos titulares tuvieran
+ * el mismo nombre (ej. dos "Juan Pérez"), se les agrega un sufijo para
+ * que nunca se pisen entre sí dentro del ZIP. */
+function agregarAlZip(zip: JSZip, nombre: string, etiquetaPeriodo: string, pdf: Buffer, nombresUsados: Map<string, number>): void {
+  const base = `${nombreArchivoSeguro(nombre)} - ${etiquetaPeriodo}`;
+  const vistas = (nombresUsados.get(base) ?? 0) + 1;
+  nombresUsados.set(base, vistas);
+  const nombreFinal = vistas === 1 ? `${base}.pdf` : `${base} (${vistas}).pdf`;
+  zip.file(nombreFinal, pdf);
 }
