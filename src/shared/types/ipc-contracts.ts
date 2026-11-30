@@ -34,6 +34,8 @@ import type {
   SaldoPorMoneda,
   SaldoOdontologoConNombre,
   SaldoClinicaConNombre,
+  SaldoOdontologoPorMesConNombre,
+  SaldoClinicaPorMesConNombre,
   PagoConOdontologo,
   RangoFechas,
   KpisPeriodo,
@@ -146,6 +148,8 @@ export const IPC_CHANNELS = {
   CUENTAS_SALDOS_CLINICA: "cuentas:saldosClinica",
   CUENTAS_LISTAR_SALDOS: "cuentas:listarSaldos",
   CUENTAS_LISTAR_SALDOS_CLINICAS: "cuentas:listarSaldosClinicas",
+  CUENTAS_LISTAR_SALDOS_POR_MES: "cuentas:listarSaldosPorMes",
+  CUENTAS_LISTAR_SALDOS_POR_MES_CLINICAS: "cuentas:listarSaldosPorMesClinicas",
   CUENTAS_MOVIMIENTOS: "cuentas:movimientos",
   CUENTAS_MOVIMIENTOS_CLINICA: "cuentas:movimientosClinica",
   CUENTAS_RESUMEN_MES: "cuentas:resumenMes",
@@ -445,6 +449,11 @@ export interface DenszApi {
   cuentasSaldosClinica: (clinicaId: number) => Promise<SaldoPorMoneda[]>;
   cuentasListarSaldos: () => Promise<SaldoOdontologoConNombre[]>;
   cuentasListarSaldosClinicas: () => Promise<SaldoClinicaConNombre[]>;
+  /** Igual lista que cuentasListarSaldos, pero mes anterior/mes actual/
+   * total del mes real de hoy, en vez del acumulado de toda la vida —
+   * la que usa la pantalla principal de Cuentas. */
+  cuentasListarSaldosPorMes: () => Promise<SaldoOdontologoPorMesConNombre[]>;
+  cuentasListarSaldosPorMesClinicas: () => Promise<SaldoClinicaPorMesConNombre[]>;
   cuentasMovimientos: (odontologoId: number) => Promise<MovimientoCuenta[]>;
   cuentasMovimientosClinica: (clinicaId: number) => Promise<MovimientoCuenta[]>;
   cuentasResumenMes: (odontologoId: number, periodo: PeriodoMesDto) => Promise<BloqueCuentaMoneda[]>;

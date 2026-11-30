@@ -6,6 +6,8 @@ import {
   listarTrabajosFacturadosPorMesClinica,
   calcularSaldoAnteriorAlPeriodo,
   listarDeudasManualesDelPeriodo,
+  listarSaldosTodos,
+  listarSaldosClinicasTodas,
   type TitularCuenta
 } from "../db/repositories/movimientosRepo";
 import { listarPagos, listarPagosClinica } from "../db/repositories/pagosRepo";
@@ -24,7 +26,11 @@ import type {
   BloqueCuentaMoneda,
   ResumenMensual,
   MovimientoCuenta,
-  PendienteMes
+  PendienteMes,
+  SaldoOdontologoPorMesConNombre,
+  SaldoClinicaPorMesConNombre,
+  SaldoPorMesMoneda,
+  SaldoPorMoneda
 } from "../../shared/types/entities";
 
 type GenerarPdf = (html: string, outputPath: string) => Promise<void>;
@@ -175,6 +181,65 @@ export async function calcularPendientePuroDeMes(
   const bloque = bloques.find((b) => b.moneda === moneda);
   if (!bloque) return 0;
   return bloque.totalTrabajosCentavos + bloque.totalDeudasManualesCentavos - bloque.totalPagosCentavos;
+}
+
+/** Las monedas a mostrar son las del candidato (listarSaldosTodos, ya
+ * existente) — las mismas que ya se mostraban en la lista de toda la
+ * vida — nunca las de `calcularBloquesMes`, que solo trae una moneda si
+ * tuvo actividad o saldo arrastrado HASTA este mes puntual: una moneda
+ * con historial pero ya saldada antes de este mes no aparecería ahí, y
+ * esa fila/moneda desaparecería de la lista sin que nadie lo pidiera —
+ * esto solo cambia qué NÚMEROS se muestran, nunca quién se muestra. */
+function saldosPorMesDesdeCandidato(candidato: SaldoPorMoneda[], bloques: BloqueCuentaMoneda[]): SaldoPorMesMoneda[] {
+  return candidato.map((cs): SaldoPorMesMoneda => {
+    const bloque = bloques.find((b) => b.moneda === cs.moneda);
+    return {
+      moneda: cs.moneda,
+      mesAnteriorCentavos: bloque?.saldoAnteriorCentavos ?? 0,
+      mesActualCentavos: bloque ? bloque.totalTrabajosCentavos + bloque.totalDeudasManualesCentavos - bloque.totalPagosCentavos : 0,
+      totalCentavos: bloque?.saldoPendienteCentavos ?? 0
+    };
+  });
+}
+
+/**
+ * Lista de Cuentas (pantalla principal) — en vez del acumulado de toda la
+ * vida, ahora por mes: cuánto debía de antes ("mes anterior"), cuánto es
+ * propio de este mes ("mes actual") y el total — en vivo, para el mes
+ * real de hoy, reutilizando calcularBloquesMes (la MISMA función que ya
+ * usan el comprobante y la pantalla de un odontólogo puntual — nunca una
+ * cuenta distinta para lo mismo). Se arranca de la lista de quienes
+ * alguna vez tuvieron movimiento (listarSaldosTodos, ya existente) para
+ * saber A QUIÉN y QUÉ MONEDAS mostrar, igual que antes — sus importes de
+ * ahí (acumulado de toda la vida) no se usan para nada más.
+ */
+export async function listarSaldosPorMesTodosOdontologos(
+  db: Queryable,
+  anio: number,
+  mes: number
+): Promise<SaldoOdontologoPorMesConNombre[]> {
+  const candidatos = await listarSaldosTodos(db);
+  return Promise.all(
+    candidatos.map(async (c): Promise<SaldoOdontologoPorMesConNombre> => {
+      const bloques = await calcularBloquesMes(db, { odontologoId: c.odontologoId, clinicaId: null }, anio, mes);
+      return { odontologoId: c.odontologoId, odontologoNombre: c.odontologoNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) };
+    })
+  );
+}
+
+/** Ver el comentario de listarSaldosPorMesTodosOdontologos. */
+export async function listarSaldosPorMesTodasClinicas(
+  db: Queryable,
+  anio: number,
+  mes: number
+): Promise<SaldoClinicaPorMesConNombre[]> {
+  const candidatos = await listarSaldosClinicasTodas(db);
+  return Promise.all(
+    candidatos.map(async (c): Promise<SaldoClinicaPorMesConNombre> => {
+      const bloques = await calcularBloquesMes(db, { odontologoId: null, clinicaId: c.clinicaId }, anio, mes);
+      return { clinicaId: c.clinicaId, clinicaNombre: c.clinicaNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) };
+    })
+  );
 }
 
 async function generarResumen(

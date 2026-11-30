@@ -192,6 +192,8 @@ export function crearMetodosHttpComunes(http: HttpPrimitives): Omit<DenszApi, Me
     cuentasSaldosClinica: (clinicaId) => get(`/cuentas/clinica/${clinicaId}/saldos`),
     cuentasListarSaldos: () => get("/cuentas/saldos"),
     cuentasListarSaldosClinicas: () => get("/cuentas/saldos/clinicas"),
+    cuentasListarSaldosPorMes: () => get("/cuentas/saldos-por-mes"),
+    cuentasListarSaldosPorMesClinicas: () => get("/cuentas/saldos-por-mes/clinicas"),
     cuentasMovimientos: (odontologoId) => get(`/cuentas/${odontologoId}/movimientos`),
     cuentasMovimientosClinica: (clinicaId) => get(`/cuentas/clinica/${clinicaId}/movimientos`),
     cuentasResumenMes: (odontologoId, periodo) => get(`/cuentas/${odontologoId}/resumen-mes${buildQuery(periodo)}`),

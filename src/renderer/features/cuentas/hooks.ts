@@ -12,6 +12,17 @@ export function useSaldosTodosClinicas() {
   return useQuery({ queryKey: [CLAVE, "saldos-todos-clinicas"], queryFn: () => window.densz.cuentasListarSaldosClinicas() });
 }
 
+export function useSaldosPorMesTodos() {
+  return useQuery({ queryKey: [CLAVE, "saldos-por-mes-todos"], queryFn: () => window.densz.cuentasListarSaldosPorMes() });
+}
+
+export function useSaldosPorMesTodasClinicas() {
+  return useQuery({
+    queryKey: [CLAVE, "saldos-por-mes-todas-clinicas"],
+    queryFn: () => window.densz.cuentasListarSaldosPorMesClinicas()
+  });
+}
+
 /** Solo un booleano — nunca un importe — y a propósito NUNCA queda detrás
  * de la protección por contraseña de Cuentas: lo usa Nuevo Trabajo para
  * advertir al editar una OT facturada (§5), que no es "entrar a Cuentas". */

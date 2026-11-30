@@ -6,13 +6,13 @@ import { Table, Thead, Tbody, Tr, Th, Td } from "../../components/ui/Table";
 import { Input } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { useSaldosTodos, useSaldosTodosClinicas } from "../../features/cuentas/hooks";
+import { useSaldosPorMesTodos, useSaldosPorMesTodasClinicas } from "../../features/cuentas/hooks";
 import { formatearMoneda } from "../../lib/format";
 
 export default function Cuentas() {
   const navigate = useNavigate();
-  const { data: saldos, isLoading } = useSaldosTodos();
-  const { data: saldosClinicas, isLoading: cargandoClinicas } = useSaldosTodosClinicas();
+  const { data: saldos, isLoading } = useSaldosPorMesTodos();
+  const { data: saldosClinicas, isLoading: cargandoClinicas } = useSaldosPorMesTodasClinicas();
   const [busqueda, setBusqueda] = useState("");
 
   // Filtro de interfaz: los saldos ya vienen calculados del backend, acá
@@ -29,7 +29,10 @@ export default function Cuentas() {
 
   return (
     <div>
-      <PageHeader title="Cuentas" description="Cuenta corriente de cada odontólogo y de cada clínica, por moneda." />
+      <PageHeader
+        title="Cuentas"
+        description="Lo que debe cada odontólogo y cada clínica este mes, por moneda — mes anterior, mes actual y total."
+      />
 
       <div className="relative max-w-sm w-full mb-4">
         <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
@@ -53,9 +56,9 @@ export default function Cuentas() {
           <Thead>
             <Tr>
               <Th>Odontólogo</Th>
-              <Th>Debe</Th>
-              <Th>Haber</Th>
-              <Th>Saldo</Th>
+              <Th>Mes anterior</Th>
+              <Th>Mes actual</Th>
+              <Th>Total</Th>
             </Tr>
           </Thead>
           <Tbody>
@@ -64,19 +67,19 @@ export default function Cuentas() {
                 <Td className="font-medium">{s.odontologoNombre}</Td>
                 <Td className="text-carbon/60">
                   {s.saldos.map((m) => (
-                    <div key={m.moneda}>{formatearMoneda(m.totalDebeCentavos, m.moneda)}</div>
+                    <div key={m.moneda}>{formatearMoneda(m.mesAnteriorCentavos, m.moneda)}</div>
                   ))}
                 </Td>
                 <Td className="text-carbon/60">
                   {s.saldos.map((m) => (
-                    <div key={m.moneda}>{formatearMoneda(m.totalHaberCentavos, m.moneda)}</div>
+                    <div key={m.moneda}>{formatearMoneda(m.mesActualCentavos, m.moneda)}</div>
                   ))}
                 </Td>
                 <Td>
                   <div className="flex flex-col gap-1 items-start">
                     {s.saldos.map((m) => (
-                      <Badge key={m.moneda} tono={m.saldoCentavos > 0 ? "advertencia" : "exito"}>
-                        {formatearMoneda(m.saldoCentavos, m.moneda)}
+                      <Badge key={m.moneda} tono={m.totalCentavos > 0 ? "advertencia" : "exito"}>
+                        {formatearMoneda(m.totalCentavos, m.moneda)}
                       </Badge>
                     ))}
                   </div>
@@ -96,9 +99,9 @@ export default function Cuentas() {
             <Thead>
               <Tr>
                 <Th>Clínica</Th>
-                <Th>Debe</Th>
-                <Th>Haber</Th>
-                <Th>Saldo</Th>
+                <Th>Mes anterior</Th>
+                <Th>Mes actual</Th>
+                <Th>Total</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -107,19 +110,19 @@ export default function Cuentas() {
                   <Td className="font-medium">{s.clinicaNombre}</Td>
                   <Td className="text-carbon/60">
                     {s.saldos.map((m) => (
-                      <div key={m.moneda}>{formatearMoneda(m.totalDebeCentavos, m.moneda)}</div>
+                      <div key={m.moneda}>{formatearMoneda(m.mesAnteriorCentavos, m.moneda)}</div>
                     ))}
                   </Td>
                   <Td className="text-carbon/60">
                     {s.saldos.map((m) => (
-                      <div key={m.moneda}>{formatearMoneda(m.totalHaberCentavos, m.moneda)}</div>
+                      <div key={m.moneda}>{formatearMoneda(m.mesActualCentavos, m.moneda)}</div>
                     ))}
                   </Td>
                   <Td>
                     <div className="flex flex-col gap-1 items-start">
                       {s.saldos.map((m) => (
-                        <Badge key={m.moneda} tono={m.saldoCentavos > 0 ? "advertencia" : "exito"}>
-                          {formatearMoneda(m.saldoCentavos, m.moneda)}
+                        <Badge key={m.moneda} tono={m.totalCentavos > 0 ? "advertencia" : "exito"}>
+                          {formatearMoneda(m.totalCentavos, m.moneda)}
                         </Badge>
                       ))}
                     </div>

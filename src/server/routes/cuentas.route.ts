@@ -11,7 +11,12 @@ import {
   tienePagosRegistrados
 } from "../../main/db/repositories/movimientosRepo";
 import { listarResumenesMensuales } from "../../main/db/repositories/resumenesMensualesRepo";
-import { calcularBloquesMes, listarDesglosePorMes } from "../../main/services/cuentaService";
+import {
+  calcularBloquesMes,
+  listarDesglosePorMes,
+  listarSaldosPorMesTodosOdontologos,
+  listarSaldosPorMesTodasClinicas
+} from "../../main/services/cuentaService";
 import { registrarAuditoria } from "../../main/db/repositories/auditoriaRepo";
 import { traducirErrorPostgres } from "../../main/utils/errors";
 import { PERMISOS } from "../../shared/constants/permisos";
@@ -76,6 +81,21 @@ export function crearRouterCuentas(db: Pool): Router {
   router.get("/saldos/clinicas", ...requiereCuentas, async (_req, res) => {
     const db = (_req as unknown as RequestConTenantDb).db;
     res.json(await listarSaldosClinicasTodas(db));
+  });
+
+  // Pantalla principal de Cuentas: mes anterior / mes actual / total en
+  // vez del acumulado de toda la vida — siempre el mes real de hoy, en
+  // vivo (ver listarSaldosPorMesTodosOdontologos en cuentaService.ts).
+  router.get("/saldos-por-mes", ...requiereCuentas, async (_req, res) => {
+    const db = (_req as unknown as RequestConTenantDb).db;
+    const ahora = new Date();
+    res.json(await listarSaldosPorMesTodosOdontologos(db, ahora.getUTCFullYear(), ahora.getUTCMonth() + 1));
+  });
+
+  router.get("/saldos-por-mes/clinicas", ...requiereCuentas, async (_req, res) => {
+    const db = (_req as unknown as RequestConTenantDb).db;
+    const ahora = new Date();
+    res.json(await listarSaldosPorMesTodasClinicas(db, ahora.getUTCFullYear(), ahora.getUTCMonth() + 1));
   });
 
   router.get("/clinica/:clinicaId/saldos", ...requiereCuentas, async (req, res) => {

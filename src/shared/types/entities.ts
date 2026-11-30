@@ -496,6 +496,30 @@ export interface SaldoClinicaConNombre {
   saldos: SaldoPorMoneda[];
 }
 
+/** Igual espíritu que SaldoPorMoneda, pero por mes en vez de acumulado de
+ * toda la vida — "mes anterior" (todo lo pendiente antes del mes actual)
+ * + "mes actual" (lo propio de este mes) + "total" (la suma de los dos),
+ * siempre en vivo, nunca congelado — para la lista de Cuentas, ahora que
+ * el laboratorio se maneja por mes en vez de saldo acumulado. */
+export interface SaldoPorMesMoneda {
+  moneda: Moneda;
+  mesAnteriorCentavos: number;
+  mesActualCentavos: number;
+  totalCentavos: number;
+}
+
+export interface SaldoOdontologoPorMesConNombre {
+  odontologoId: number;
+  odontologoNombre: string;
+  saldos: SaldoPorMesMoneda[];
+}
+
+export interface SaldoClinicaPorMesConNombre {
+  clinicaId: number;
+  clinicaNombre: string;
+  saldos: SaldoPorMesMoneda[];
+}
+
 export interface RegistroBackup {
   id: number;
   fecha: string;

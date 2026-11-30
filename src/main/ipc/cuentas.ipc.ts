@@ -13,6 +13,8 @@ export function registrarHandlersCuentas(): void {
   ipcMain.handle(IPC_CHANNELS.CUENTAS_SALDOS_CLINICA, (_e, clinicaId: number) => apiClient.cuentasSaldosClinica(clinicaId));
   ipcMain.handle(IPC_CHANNELS.CUENTAS_LISTAR_SALDOS, () => apiClient.cuentasListarSaldos());
   ipcMain.handle(IPC_CHANNELS.CUENTAS_LISTAR_SALDOS_CLINICAS, () => apiClient.cuentasListarSaldosClinicas());
+  ipcMain.handle(IPC_CHANNELS.CUENTAS_LISTAR_SALDOS_POR_MES, () => apiClient.cuentasListarSaldosPorMes());
+  ipcMain.handle(IPC_CHANNELS.CUENTAS_LISTAR_SALDOS_POR_MES_CLINICAS, () => apiClient.cuentasListarSaldosPorMesClinicas());
   ipcMain.handle(IPC_CHANNELS.CUENTAS_MOVIMIENTOS, (_e, odontologoId: number) => apiClient.cuentasMovimientos(odontologoId));
   ipcMain.handle(IPC_CHANNELS.CUENTAS_MOVIMIENTOS_CLINICA, (_e, clinicaId: number) => apiClient.cuentasMovimientosClinica(clinicaId));
   ipcMain.handle(IPC_CHANNELS.CUENTAS_RESUMEN_MES, (_e, odontologoId: number, periodo: PeriodoMesDto) =>

@@ -13,7 +13,9 @@ import {
   generarPdfEstadoCuenta,
   generarPdfEstadoCuentaClinica,
   calcularBloquesMes,
-  listarDesglosePorMes
+  listarDesglosePorMes,
+  listarSaldosPorMesTodosOdontologos,
+  listarSaldosPorMesTodasClinicas
 } from "../../src/main/services/cuentaService";
 import { listarResumenesMensuales } from "../../src/main/db/repositories/resumenesMensualesRepo";
 
@@ -533,5 +535,91 @@ describe("cuentaService", () => {
     // (pedido explícito — "no hagas más total de nada, hacelo por mes").
     const noviembre = desglose.find((d) => d.anio === 2026 && d.mes === 11)!;
     expect(noviembre.porMoneda.find((p) => p.moneda === "ARS")?.saldoPendienteCentavos).toBe(4390000);
+  });
+
+  // Lista principal de Cuentas (pedido 2026-11-30): mes anterior/mes
+  // actual/total en vez del acumulado de toda la vida.
+  describe("listarSaldosPorMesTodosOdontologos / listarSaldosPorMesTodasClinicas", () => {
+    it("un odontólogo con deuda de octubre (parcialmente pagada) y de noviembre muestra mes anterior, mes actual y total correctos", async () => {
+      ctx = await createTestDbConUsuario();
+      const { db, usuarioId } = ctx as TestDb & { usuarioId: number };
+      const listaId = await idListaGeneral(db);
+      const odontologoId = await crearOdontologo(db, { nombre: "Dr. Lista Por Mes", listaPrecioId: listaId });
+      const medioPagoId = (await listarMediosPago(db))[0].id;
+
+      await registrarDeuda(
+        db,
+        { odontologoId, importeCentavos: 9580000, moneda: "ARS", fecha: "2026-10-05", descripcion: "Trabajo de octubre" },
+        usuarioId
+      );
+      await registrarDeuda(
+        db,
+        { odontologoId, importeCentavos: 4390000, moneda: "ARS", fecha: "2026-11-10", descripcion: "Trabajo de noviembre" },
+        usuarioId
+      );
+      await registrarPago(
+        db,
+        { odontologoId, fecha: "2026-11-15", importeCentavos: 9500000, moneda: "ARS", medioPagoId, periodoAnio: 2026, periodoMes: 10 },
+        usuarioId
+      );
+
+      const lista = await listarSaldosPorMesTodosOdontologos(db, 2026, 11);
+      const entrada = lista.find((e) => e.odontologoId === odontologoId)!;
+      expect(entrada).toBeDefined();
+      const ars = entrada.saldos.find((s) => s.moneda === "ARS")!;
+      expect(ars.mesAnteriorCentavos).toBe(80000); // 9.580.000 - 9.500.000 pagados de octubre
+      expect(ars.mesActualCentavos).toBe(4390000);
+      expect(ars.totalCentavos).toBe(80000 + 4390000);
+    });
+
+    it("una clínica se comporta igual que un odontólogo", async () => {
+      ctx = await createTestDbConUsuario();
+      const { db, usuarioId } = ctx as TestDb & { usuarioId: number };
+      const clinicaId = await crearClinica(db, { nombre: "Clínica Lista Por Mes" });
+
+      await registrarDeuda(
+        db,
+        { clinicaId, importeCentavos: 500000, moneda: "ARS", fecha: "2026-11-20", descripcion: "Trabajo de noviembre" },
+        usuarioId
+      );
+
+      const lista = await listarSaldosPorMesTodasClinicas(db, 2026, 11);
+      const entrada = lista.find((e) => e.clinicaId === clinicaId)!;
+      expect(entrada).toBeDefined();
+      const ars = entrada.saldos.find((s) => s.moneda === "ARS")!;
+      expect(ars.mesAnteriorCentavos).toBe(0);
+      expect(ars.mesActualCentavos).toBe(500000);
+      expect(ars.totalCentavos).toBe(500000);
+    });
+
+    it("un odontólogo con historial ya saldado por completo, sin nada este mes, sigue apareciendo con todo en $0 (misma fila que antes, solo cambian los números)", async () => {
+      ctx = await createTestDbConUsuario();
+      const { db, usuarioId } = ctx as TestDb & { usuarioId: number };
+      const listaId = await idListaGeneral(db);
+      const odontologoId = await crearOdontologo(db, { nombre: "Dr. Historial Saldado", listaPrecioId: listaId });
+      const medioPagoId = (await listarMediosPago(db))[0].id;
+
+      // Deuda vieja (muy anterior a noviembre) totalmente pagada — tiene
+      // actividad de toda la vida (aparece en listarSaldosTodos), pero
+      // nada pendiente de ningún mes relevante.
+      await registrarDeuda(
+        db,
+        { odontologoId, importeCentavos: 500000, moneda: "ARS", fecha: "2020-01-05", descripcion: "Trabajo viejo" },
+        usuarioId
+      );
+      await registrarPago(
+        db,
+        { odontologoId, fecha: "2020-01-10", importeCentavos: 500000, moneda: "ARS", medioPagoId, periodoAnio: 2020, periodoMes: 1 },
+        usuarioId
+      );
+
+      const lista = await listarSaldosPorMesTodosOdontologos(db, 2026, 11);
+      const entrada = lista.find((e) => e.odontologoId === odontologoId)!;
+      expect(entrada).toBeDefined();
+      const ars = entrada.saldos.find((s) => s.moneda === "ARS")!;
+      expect(ars.mesAnteriorCentavos).toBe(0);
+      expect(ars.mesActualCentavos).toBe(0);
+      expect(ars.totalCentavos).toBe(0);
+    });
   });
 });
