@@ -250,15 +250,16 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
   .total-block .total-label { font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
   .total-block .total-valor { font-size: 19px; font-weight: 700; }
 
-  /* ---------- Mes(es) anterior(es) / Mes actual / Total ---------- */
-  .pago-card { border: 1.3px solid #111113; border-radius: 2mm; padding: 2.6mm 3.2mm; }
-  .pago-filas { display: flex; flex-direction: column; gap: 1.1mm; }
-  .pago-fila { display: flex; justify-content: space-between; align-items: baseline; }
-  .pago-fila-label { font-size: 6.3px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: #6E6E73; }
-  .pago-fila-valor { font-size: 9px; font-weight: 700; }
-  .pago-total-fila { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid #111113; margin-top: 1.6mm; padding-top: 1.6mm; }
-  .pago-total-label { font-size: 7px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
-  .pago-total-valor { font-size: 12.5px; font-weight: 800; }
+  /* ---------- Mes(es) anterior(es) / Mes actual / Total, en fila ---------- */
+  .pago-card { border: 1.3px solid #111113; border-radius: 2mm; padding: 2.4mm 2.8mm; }
+  .pago-fila { display: flex; }
+  .pago-col { flex: 1; text-align: center; padding: 0 0.6mm; }
+  .pago-fila-header .pago-col { font-size: 6px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase; color: #6E6E73; }
+  .pago-fila-valores .pago-col { font-size: 8.3px; font-weight: 700; padding-top: 0.6mm; }
+  .pago-col-total { color: #111113; }
+  .pago-fila-header .pago-col-total { color: #111113; }
+  .pago-fila-valores .pago-col-total { font-size: 10.5px; font-weight: 800; }
+  .pago-separador { height: 1px; background: #111113; margin: 1.1mm 0; }
 
   /* ---------- Pie ---------- */
   .pie-divisor { height: 1px; background: #111113; margin-bottom: 0.6mm; }
@@ -345,24 +346,16 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
   <div class="relleno"></div>
 
   <div class="pago-card">
-    <div class="pago-filas">
-      ${d.mesesAnteriores
-        .map(
-          (m) => `
-      <div class="pago-fila">
-        <span class="pago-fila-label">${NOMBRES_MES_ABREV[m.mes - 1]}</span>
-        <span class="pago-fila-valor">${formatearMoneda(m.centavos, moneda)}</span>
-      </div>`
-        )
-        .join("")}
-      <div class="pago-fila">
-        <span class="pago-fila-label">Mes actual</span>
-        <span class="pago-fila-valor">${formatearMoneda(d.mesActualCentavos, moneda)}</span>
-      </div>
+    <div class="pago-fila pago-fila-header">
+      ${d.mesesAnteriores.map((m) => `<span class="pago-col">${NOMBRES_MES_ABREV[m.mes - 1]}</span>`).join("")}
+      <span class="pago-col">Mes actual</span>
+      <span class="pago-col pago-col-total">Total</span>
     </div>
-    <div class="pago-total-fila">
-      <span class="pago-total-label">Total</span>
-      <span class="pago-total-valor">${formatearMoneda(d.saldoTotalCentavos, moneda)}</span>
+    <div class="pago-separador"></div>
+    <div class="pago-fila pago-fila-valores">
+      ${d.mesesAnteriores.map((m) => `<span class="pago-col">${formatearMoneda(m.centavos, moneda)}</span>`).join("")}
+      <span class="pago-col">${formatearMoneda(d.mesActualCentavos, moneda)}</span>
+      <span class="pago-col pago-col-total">${formatearMoneda(d.saldoTotalCentavos, moneda)}</span>
     </div>
   </div>
 

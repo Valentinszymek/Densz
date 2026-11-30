@@ -349,8 +349,8 @@ describe("comprobanteService", () => {
       const { html } = await construirHtmlComprobante(db, comprobante.id);
       // Sin ningún saldo anterior que mostrar (null → 0), tanto "Mes
       // actual" como "Total" quedan con el total de la propia orden.
-      expect(html).toContain(`<span class="pago-fila-valor">${formatearMoneda(2200000, "ARS")}</span>`);
-      expect(html).toContain(`<span class="pago-total-valor">${formatearMoneda(2200000, "ARS")}</span>`);
+      expect(html).toContain(`<span class="pago-col">${formatearMoneda(2200000, "ARS")}</span>`);
+      expect(html).toContain(`<span class="pago-col pago-col-total">${formatearMoneda(2200000, "ARS")}</span>`);
     });
   });
 });
