@@ -27,7 +27,7 @@ import {
 import { generarPdfDesdeHtml } from "./pdfService";
 import { getComprobantesDir } from "../utils/appPaths";
 import { DenszError } from "../utils/errors";
-import type { Comprobante, TamanoImpresionComprobante, PosicionTicketA4 } from "../../shared/types/entities";
+import type { Comprobante, TamanoImpresionComprobante, PosicionTicketA4, Moneda } from "../../shared/types/entities";
 
 /** Pisa, puntualmente para un pedido, la preferencia guardada del
  * laboratorio — usado por el override local de una computadora puntual
@@ -117,6 +117,31 @@ export async function construirHtmlComprobante(
   const { direccion, telefono } = await obtenerDatosContacto(db, orden.odontologoId, orden.clinicaId);
   const tamanoPagina = override?.tamanoPagina ?? (await obtenerTamanoImpresionComprobante(db));
 
+  // Comprobantes generados antes de que existiera este desglose (`null`):
+  // nunca se recalcula nada en vivo. Si al menos quedó el saldo anterior
+  // "lumped" (primera versión de este campo, 2026-11-27), se arma un
+  // único mes de respaldo con el calendario anterior al de esta orden —
+  // la aproximación más razonable sin recalcular. Si tampoco hay eso
+  // (comprobantes de antes de cualquiera de los dos cambios), no hay
+  // ningún mes anterior que mostrar.
+  const saldoTotalCentavos = comprobante.saldoTotalCentavos ?? orden.totalCentavos;
+  const saldoAnteriorCentavos = comprobante.saldoAnteriorCentavos ?? 0;
+  const mesActualCentavos = saldoTotalCentavos - saldoAnteriorCentavos;
+  let mesesAnteriores: Array<{ anio: number; mes: number; centavos: number }>;
+  if (comprobante.mesesAnterioresCentavos != null) {
+    mesesAnteriores = comprobante.mesesAnterioresCentavos;
+  } else if (saldoAnteriorCentavos !== 0) {
+    let anio = Number(orden.fechaTrabajo.slice(0, 4));
+    let mes = Number(orden.fechaTrabajo.slice(5, 7)) - 1;
+    if (mes === 0) {
+      mes = 12;
+      anio -= 1;
+    }
+    mesesAnteriores = [{ anio, mes, centavos: saldoAnteriorCentavos }];
+  } else {
+    mesesAnteriores = [];
+  }
+
   const html = generarHtmlComprobante({
     laboratorioNombre: comprobante.laboratorioNombre,
     direccion,
@@ -140,11 +165,9 @@ export async function construirHtmlComprobante(
     odontologoNombre: orden.odontologoNombre ?? "",
     clinicaNombre: orden.clinicaNombre,
     pacienteNombreCompleto: orden.pacienteNombreCompleto ?? "",
-    // Comprobantes generados antes de que existiera este campo (`null`):
-    // mismo comportamiento de siempre (0 / el total de la propia orden),
-    // nunca se recalcula en vivo — ver el comentario en generarComprobante.
-    saldoAnteriorCentavos: comprobante.saldoAnteriorCentavos ?? 0,
-    saldoTotalCentavos: comprobante.saldoTotalCentavos ?? orden.totalCentavos
+    mesesAnteriores,
+    mesActualCentavos,
+    saldoTotalCentavos
   });
 
   return { html, comprobante, tamanoPagina };
@@ -174,6 +197,68 @@ export async function regenerarPdfComprobante(
   await generarPdf(html, pdfPath, tamano);
   await setPdfPath(db, comprobanteId, pdfPath);
   return pdfPath;
+}
+
+/** Tope defensivo retrocediendo mes a mes buscando deuda vieja — en la
+ * práctica casi nunca hace falta ir más allá de 1 mes; esto es solo para
+ * no quedar buscando para siempre si algo raro pasara con los datos. */
+const MAX_MESES_ANTERIORES = 36;
+
+/**
+ * Arma el desglose mes por mes de todo lo pendiente ANTES de
+ * `anioEmision`/`mesEmision` — nunca un "saldo anterior" lumped en un
+ * solo número (pedido explícito, 2026-11-30): cada mes con algo
+ * pendiente (o a favor, si da negativo) se lista por separado, para que
+ * el comprobante pueda decir "Oct: $90.000" en vez de un genérico "mes
+ * anterior". Retrocede mes a mes, salteando los que ya están en $0 (sin
+ * fila propia), hasta juntar exactamente `saldoAnteriorObjetivo` — el
+ * mismo número que ya calcula calcularSaldoAnteriorAlPeriodo, así que
+ * esto es solo su desglose, nunca una cuenta distinta para lo mismo.
+ */
+async function calcularMesesAnteriores(
+  db: Queryable,
+  titular: { odontologoId: number | null; clinicaId: number | null },
+  moneda: Moneda,
+  anioEmision: number,
+  mesEmision: number,
+  saldoAnteriorObjetivo: number
+): Promise<Array<{ anio: number; mes: number; centavos: number }>> {
+  const meses: Array<{ anio: number; mes: number; centavos: number }> = [];
+  let acumulado = 0;
+  let anio = anioEmision;
+  let mes = mesEmision;
+
+  for (let i = 0; i < MAX_MESES_ANTERIORES && acumulado !== saldoAnteriorObjetivo; i++) {
+    mes -= 1;
+    if (mes === 0) {
+      mes = 12;
+      anio -= 1;
+    }
+    const bloques = await calcularBloquesMes(db, titular, anio, mes);
+    const bloque = bloques.find((b) => b.moneda === moneda);
+    const pendienteMes = bloque ? bloque.totalTrabajosCentavos + bloque.totalDeudasManualesCentavos - bloque.totalPagosCentavos : 0;
+    if (pendienteMes !== 0) {
+      meses.unshift({ anio, mes, centavos: pendienteMes });
+    }
+    acumulado += pendienteMes;
+  }
+
+  // Red de seguridad: si después de MAX_MESES_ANTERIORES todavía no se
+  // juntó el objetivo (deuda de más de 3 años, prácticamente nunca pasa
+  // en la práctica), la diferencia se suma al mes más viejo ya
+  // encontrado — o se crea una fila con ese mismo mes si no se encontró
+  // ninguno — para que el Total del comprobante SIEMPRE coincida con la
+  // suma de los meses mostrados, nunca una diferencia silenciosa.
+  const diferencia = saldoAnteriorObjetivo - acumulado;
+  if (diferencia !== 0) {
+    if (meses.length > 0) {
+      meses[0].centavos += diferencia;
+    } else {
+      meses.push({ anio, mes, centavos: diferencia });
+    }
+  }
+
+  return meses;
 }
 
 /**
@@ -284,7 +369,11 @@ export async function generarComprobante(
     const bloque = bloques.find((b) => b.moneda === orden.moneda);
     const saldoAnteriorCentavos = bloque?.saldoAnteriorCentavos ?? 0;
     const saldoTotalCentavos = bloque?.saldoPendienteCentavos ?? orden.totalCentavos;
-    await actualizarSaldosComprobante(db, id, saldoAnteriorCentavos, saldoTotalCentavos);
+    const mesesAnteriores =
+      saldoAnteriorCentavos !== 0
+        ? await calcularMesesAnteriores(db, titular, orden.moneda, anioEmision, mesEmision, saldoAnteriorCentavos)
+        : [];
+    await actualizarSaldosComprobante(db, id, { saldoAnteriorCentavos, saldoTotalCentavos, mesesAnteriores });
 
     return id;
   });

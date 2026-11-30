@@ -31,12 +31,18 @@ export interface DatosComprobanteHtml {
   /** Si la OT es de un profesional de una clínica, se muestra CLÍNICA + PROFESIONAL (§7). */
   clinicaNombre: string | null;
   pacienteNombreCompleto: string;
-  /** Saldo pendiente de meses ANTERIORES al de esta orden, y saldo
-   * pendiente TOTAL (ese saldo anterior + todo lo de este mes, esta
-   * orden incluida) — ya resueltos/congelados por quien llama (ver
-   * comprobanteService.ts); esta plantilla no calcula nada, solo
-   * muestra lo que le llega. */
-  saldoAnteriorCentavos: number;
+  /** Cada mes ANTERIOR al de esta orden que todavía tiene algo pendiente
+   * (o a favor, si da negativo), más viejo primero — nunca un "saldo
+   * anterior" lumped en un solo número: cada mes se nombra por separado
+   * (ej. "Oct"), para que quede clarísimo de qué mes es cada parte de la
+   * deuda. Lo normal es que tenga 0 o 1 elemento; más de uno solo pasa si
+   * quedaron meses sin pagar seguidos. Ya resuelto/congelado por quien
+   * llama (ver comprobanteService.ts) — esta plantilla no calcula nada,
+   * solo muestra lo que le llega. */
+  mesesAnteriores: Array<{ anio: number; mes: number; centavos: number }>;
+  /** Pendiente del propio mes de esta orden (ya incluida), y el total
+   * general (todos los meses anteriores + este) — ídem, ya congelados. */
+  mesActualCentavos: number;
   saldoTotalCentavos: number;
   /** Preferencia del laboratorio (Configuración → Tamaño de impresión).
    * Determina el tamaño de página que este documento declara en su propio
@@ -106,8 +112,8 @@ const ICONO_DOCUMENTO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 const ICONO_CALENDARIO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 2v6M16 2v6"/></svg>`;
 const ICONO_PERSONA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
 const ICONO_DIENTE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c-1.6 0-2.3.9-3.6.9S6 3.2 4.6 3.7C3.3 4.2 2.5 5.6 2.6 8c.1 2.6.9 4.4 1.5 7 .4 1.8.8 4 1.9 4 1 0 1.1-2 1.4-3.8.3-1.7.8-2.8 1.5-2.8s1.2 1.1 1.5 2.8c.3 1.8.4 3.8 1.4 3.8 1.1 0 1.5-2.2 1.9-4 .6-2.6 1.4-4.4 1.5-7 .1-2.4-.7-3.8-2-4.3C15 3.2 13.6 3.2 12 3.2z"/></svg>`;
-const ICONO_MONEDAS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v5c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 11v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/></svg>`;
-const ICONO_BILLETERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H5a2 2 0 0 1 0-4h12a2 2 0 0 1 2 2v2Z"/><path d="M3 7v11a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2H5"/><circle cx="16" cy="14" r="1.2"/></svg>`;
+const NOMBRES_MES_ABREV = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
 
 /**
  * Genera el HTML del comprobante — una única plantilla, usada sin ninguna
@@ -244,13 +250,15 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
   .total-block .total-label { font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
   .total-block .total-valor { font-size: 19px; font-weight: 700; }
 
-  /* ---------- Pagado / Saldo pendiente ---------- */
-  .pago-card { border: 1.3px solid #111113; border-radius: 2mm; padding: 3mm 3.2mm; display: grid; grid-template-columns: 1fr 1fr; position: relative; }
-  .pago-card::after { content: ""; position: absolute; top: 3mm; bottom: 3mm; left: 50%; width: 1px; background: #B5B2A8; }
-  .pago-celda { display: flex; align-items: flex-start; gap: 2mm; padding-right: 2mm; }
-  .pago-celda svg { width: 16px; height: 16px; color: #111113; margin-top: 1px; flex-shrink: 0; }
-  .pago-label { font-size: 6.3px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: #6E6E73; }
-  .pago-valor { font-size: 10.5px; font-weight: 700; margin-top: 0.5px; }
+  /* ---------- Mes(es) anterior(es) / Mes actual / Total ---------- */
+  .pago-card { border: 1.3px solid #111113; border-radius: 2mm; padding: 2.6mm 3.2mm; }
+  .pago-filas { display: flex; flex-direction: column; gap: 1.1mm; }
+  .pago-fila { display: flex; justify-content: space-between; align-items: baseline; }
+  .pago-fila-label { font-size: 6.3px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: #6E6E73; }
+  .pago-fila-valor { font-size: 9px; font-weight: 700; }
+  .pago-total-fila { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid #111113; margin-top: 1.6mm; padding-top: 1.6mm; }
+  .pago-total-label { font-size: 7px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
+  .pago-total-valor { font-size: 12.5px; font-weight: 800; }
 
   /* ---------- Pie ---------- */
   .pie-divisor { height: 1px; background: #111113; margin-bottom: 0.6mm; }
@@ -337,13 +345,24 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
   <div class="relleno"></div>
 
   <div class="pago-card">
-    <div class="pago-celda">
-      ${ICONO_MONEDAS}
-      <div><div class="pago-label">Saldo anterior</div><div class="pago-valor">${formatearMoneda(d.saldoAnteriorCentavos, moneda)}</div></div>
+    <div class="pago-filas">
+      ${d.mesesAnteriores
+        .map(
+          (m) => `
+      <div class="pago-fila">
+        <span class="pago-fila-label">${NOMBRES_MES_ABREV[m.mes - 1]}</span>
+        <span class="pago-fila-valor">${formatearMoneda(m.centavos, moneda)}</span>
+      </div>`
+        )
+        .join("")}
+      <div class="pago-fila">
+        <span class="pago-fila-label">Mes actual</span>
+        <span class="pago-fila-valor">${formatearMoneda(d.mesActualCentavos, moneda)}</span>
+      </div>
     </div>
-    <div class="pago-celda">
-      ${ICONO_BILLETERA}
-      <div><div class="pago-label">Saldo pendiente</div><div class="pago-valor">${formatearMoneda(d.saldoTotalCentavos, moneda)}</div></div>
+    <div class="pago-total-fila">
+      <span class="pago-total-label">Total</span>
+      <span class="pago-total-valor">${formatearMoneda(d.saldoTotalCentavos, moneda)}</span>
     </div>
   </div>
 

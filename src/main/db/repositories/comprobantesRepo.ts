@@ -11,6 +11,7 @@ interface FilaComprobante {
   laboratorio_nombre: string | null;
   saldo_anterior_centavos: number | null;
   saldo_total_centavos: number | null;
+  meses_anteriores_json: string | null;
 }
 
 function mapear(f: FilaComprobante): Comprobante {
@@ -23,7 +24,10 @@ function mapear(f: FilaComprobante): Comprobante {
     anulado: f.anulado === 1,
     laboratorioNombre: f.laboratorio_nombre,
     saldoAnteriorCentavos: f.saldo_anterior_centavos,
-    saldoTotalCentavos: f.saldo_total_centavos
+    saldoTotalCentavos: f.saldo_total_centavos,
+    mesesAnterioresCentavos: f.meses_anteriores_json
+      ? (JSON.parse(f.meses_anteriores_json) as Array<{ anio: number; mes: number; centavos: number }>)
+      : null
   };
 }
 
@@ -58,14 +62,16 @@ export async function setPdfPath(db: Queryable, id: number, pdfPath: string | nu
 export async function actualizarSaldosComprobante(
   db: Queryable,
   id: number,
-  saldoAnteriorCentavos: number,
-  saldoTotalCentavos: number
+  data: {
+    saldoAnteriorCentavos: number;
+    saldoTotalCentavos: number;
+    mesesAnteriores: Array<{ anio: number; mes: number; centavos: number }>;
+  }
 ): Promise<void> {
-  await db.query("UPDATE comprobantes SET saldo_anterior_centavos = $1, saldo_total_centavos = $2 WHERE id = $3", [
-    saldoAnteriorCentavos,
-    saldoTotalCentavos,
-    id
-  ]);
+  await db.query(
+    "UPDATE comprobantes SET saldo_anterior_centavos = $1, saldo_total_centavos = $2, meses_anteriores_json = $3 WHERE id = $4",
+    [data.saldoAnteriorCentavos, data.saldoTotalCentavos, JSON.stringify(data.mesesAnteriores), id]
+  );
 }
 
 export async function obtenerComprobante(db: Queryable, id: number): Promise<Comprobante | null> {

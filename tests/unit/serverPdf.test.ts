@@ -65,7 +65,8 @@ describe("server/pdf (Puppeteer)", () => {
       clinicaNombre: null,
       pacienteNombreCompleto: "Paciente de Prueba",
       tamanoPagina: "ticket",
-      saldoAnteriorCentavos: 0,
+      mesesAnteriores: [],
+      mesActualCentavos: 500000,
       saldoTotalCentavos: 500000
     });
 

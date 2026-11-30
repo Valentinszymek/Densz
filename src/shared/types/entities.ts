@@ -289,6 +289,12 @@ export interface Comprobante {
    * de que existiera este campo. */
   saldoAnteriorCentavos: number | null;
   saldoTotalCentavos: number | null;
+  /** Desglose del saldo anterior, mes por mes (el más viejo primero) —
+   * solo los meses con algo pendiente (o a favor, si da negativo); nunca
+   * un "mes anterior" genérico. `null` en comprobantes generados antes de
+   * que existiera este desglose (ahí solo queda el número lumped de
+   * `saldoAnteriorCentavos`, si tampoco es `null`). */
+  mesesAnterioresCentavos: Array<{ anio: number; mes: number; centavos: number }> | null;
 }
 
 export interface ComprobanteListado extends Comprobante {

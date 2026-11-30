@@ -258,10 +258,19 @@ describe("comprobanteService", () => {
     expect(html).not.toContain("border-top: 1px dashed");
   });
 
-  // Saldo anterior / saldo total en el comprobante (pedido 2026-11-27):
-  // el ticket entregado muestra cuánto debía ANTES de esta factura y
-  // cuánto debe EN TOTAL ahora, ya con esta factura incluida — congelado
-  // en el momento de generarse, nunca recalculado después.
+  // Mes(es) anterior(es) / mes actual / total en el comprobante (pedido
+  // 2026-11-27, ajustado 2026-11-30 a desglose por mes con nombre propio
+  // en vez de un "saldo anterior" lumped): el ticket entregado muestra
+  // cuánto debía de CADA mes anterior sin pagar, cuánto debe de este mes,
+  // y el total — congelado en el momento de generarse, nunca
+  // recalculado después.
+  function haceNMeses(n: number): string {
+    const d = new Date();
+    d.setUTCDate(15); // evita que restar meses se corra de mes por desbordar días (ej. 31 de marzo - 1 mes)
+    d.setUTCMonth(d.getUTCMonth() - n);
+    return d.toISOString().slice(0, 10);
+  }
+
   describe("saldo anterior y saldo total del comprobante", () => {
     it("la primera orden de un odontólogo nuevo no tiene saldo anterior, y el total es el de la propia orden", async () => {
       const { db, usuarioId } = ctx;
@@ -284,37 +293,47 @@ describe("comprobanteService", () => {
       expect(comprobante2.saldoTotalCentavos).toBe(2200000 + 800000);
     });
 
-    it("una deuda de un mes anterior sin pagar aparece como saldo anterior en la factura nueva, sumada al total", async () => {
+    it("una deuda de un mes anterior sin pagar aparece en el desglose con el nombre de ESE mes, sumada al total", async () => {
       const { db, usuarioId } = ctx;
 
-      // Factura vieja, sin pagar — se la "envejece" a mano a una fecha de
-      // emisión bien anterior (no se puede lograr con el flujo normal,
-      // que siempre emite "ahora"), simulando que quedó pendiente de un
-      // mes ya cerrado.
+      // Factura vieja, sin pagar — se la "envejece" a mano a la fecha de
+      // emisión real de hace 1 mes (no se puede lograr con el flujo
+      // normal, que siempre emite "ahora"), simulando que quedó
+      // pendiente de un mes ya cerrado.
       const ordenVieja = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
       const comprobanteViejo = await generarComprobante(db, ordenVieja.id, usuarioId, pdfFalso);
-      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", ["2000-01-15", comprobanteViejo.id]);
+      const fechaHaceUnMes = haceNMeses(1);
+      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", [fechaHaceUnMes, comprobanteViejo.id]);
 
       const ordenNueva = await crearOrdenDePrueba([{ prestacionId: carillaId, cantidad: 1, piezasFdi: [21] }]);
       const comprobanteNuevo = await generarComprobante(db, ordenNueva.id, usuarioId, pdfFalso);
 
       expect(comprobanteNuevo.saldoAnteriorCentavos).toBe(2200000);
       expect(comprobanteNuevo.saldoTotalCentavos).toBe(2200000 + 800000);
+      expect(comprobanteNuevo.mesesAnterioresCentavos).toEqual([
+        { anio: Number(fechaHaceUnMes.slice(0, 4)), mes: Number(fechaHaceUnMes.slice(5, 7)), centavos: 2200000 }
+      ]);
     });
 
-    it("el HTML real muestra 'Saldo anterior' y 'Saldo pendiente' con los valores congelados del comprobante", async () => {
+    it("el HTML real muestra el mes anterior por su nombre, el mes actual y el total, con los valores congelados", async () => {
       const { db, usuarioId } = ctx;
       const ordenVieja = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
       const comprobanteViejo = await generarComprobante(db, ordenVieja.id, usuarioId, pdfFalso);
-      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", ["2000-01-15", comprobanteViejo.id]);
+      const fechaHaceUnMes = haceNMeses(1);
+      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", [fechaHaceUnMes, comprobanteViejo.id]);
 
       const ordenNueva = await crearOrdenDePrueba([{ prestacionId: carillaId, cantidad: 1, piezasFdi: [21] }]);
       const comprobanteNuevo = await generarComprobante(db, ordenNueva.id, usuarioId, pdfFalso);
 
+      const NOMBRES_MES_ABREV = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+      const mesAbrevEsperado = NOMBRES_MES_ABREV[Number(fechaHaceUnMes.slice(5, 7)) - 1];
+
       const { html } = await construirHtmlComprobante(db, comprobanteNuevo.id);
-      expect(html).toContain("Saldo anterior");
+      expect(html).toContain(mesAbrevEsperado);
       expect(html).toContain(formatearMoneda(2200000, "ARS"));
-      expect(html).toContain("Saldo pendiente");
+      expect(html).toContain("Mes actual");
+      expect(html).toContain(formatearMoneda(800000, "ARS"));
+      expect(html).toContain("Total");
       expect(html).toContain(formatearMoneda(3000000, "ARS"));
     });
 
@@ -322,13 +341,16 @@ describe("comprobanteService", () => {
       const { db, usuarioId } = ctx;
       const orden = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
       const comprobante = await generarComprobante(db, orden.id, usuarioId, pdfFalso);
-      await db.query("UPDATE comprobantes SET saldo_anterior_centavos = NULL, saldo_total_centavos = NULL WHERE id = $1", [
-        comprobante.id
-      ]);
+      await db.query(
+        "UPDATE comprobantes SET saldo_anterior_centavos = NULL, saldo_total_centavos = NULL, meses_anteriores_json = NULL WHERE id = $1",
+        [comprobante.id]
+      );
 
       const { html } = await construirHtmlComprobante(db, comprobante.id);
-      expect(html).toContain(formatearMoneda(0, "ARS"));
-      expect(html).toContain(formatearMoneda(2200000, "ARS"));
+      // Sin ningún saldo anterior que mostrar (null → 0), tanto "Mes
+      // actual" como "Total" quedan con el total de la propia orden.
+      expect(html).toContain(`<span class="pago-fila-valor">${formatearMoneda(2200000, "ARS")}</span>`);
+      expect(html).toContain(`<span class="pago-total-valor">${formatearMoneda(2200000, "ARS")}</span>`);
     });
   });
 });
