@@ -219,12 +219,20 @@ export async function listarSaldosPorMesTodosOdontologos(
   mes: number
 ): Promise<SaldoOdontologoPorMesConNombre[]> {
   const candidatos = await listarSaldosTodos(db);
-  return Promise.all(
-    candidatos.map(async (c): Promise<SaldoOdontologoPorMesConNombre> => {
-      const bloques = await calcularBloquesMes(db, { odontologoId: c.odontologoId, clinicaId: null }, anio, mes);
-      return { odontologoId: c.odontologoId, odontologoNombre: c.odontologoNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) };
-    })
-  );
+  // Uno por uno, NUNCA todos en paralelo (Promise.all): todo este pedido
+  // comparte una única conexión real (ver attachTenantDb) — con pocos
+  // candidatos (ej. clínicas) no se nota, pero con muchos odontólogos
+  // satura esa conexión con cientos de consultas a la vez y se vuelve
+  // lentísimo (confirmado en producción, 2026-11-30). calcularBloquesMes
+  // sigue haciendo SUS 4 consultas en paralelo puertas adentro (eso sí
+  // está probado y es rápido) — el límite es no apilar un odontólogo
+  // sobre otro.
+  const resultados: SaldoOdontologoPorMesConNombre[] = [];
+  for (const c of candidatos) {
+    const bloques = await calcularBloquesMes(db, { odontologoId: c.odontologoId, clinicaId: null }, anio, mes);
+    resultados.push({ odontologoId: c.odontologoId, odontologoNombre: c.odontologoNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) });
+  }
+  return resultados;
 }
 
 /** Ver el comentario de listarSaldosPorMesTodosOdontologos. */
@@ -234,12 +242,12 @@ export async function listarSaldosPorMesTodasClinicas(
   mes: number
 ): Promise<SaldoClinicaPorMesConNombre[]> {
   const candidatos = await listarSaldosClinicasTodas(db);
-  return Promise.all(
-    candidatos.map(async (c): Promise<SaldoClinicaPorMesConNombre> => {
-      const bloques = await calcularBloquesMes(db, { odontologoId: null, clinicaId: c.clinicaId }, anio, mes);
-      return { clinicaId: c.clinicaId, clinicaNombre: c.clinicaNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) };
-    })
-  );
+  const resultados: SaldoClinicaPorMesConNombre[] = [];
+  for (const c of candidatos) {
+    const bloques = await calcularBloquesMes(db, { odontologoId: null, clinicaId: c.clinicaId }, anio, mes);
+    resultados.push({ clinicaId: c.clinicaId, clinicaNombre: c.clinicaNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) });
+  }
+  return resultados;
 }
 
 async function generarResumen(
