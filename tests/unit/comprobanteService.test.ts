@@ -7,6 +7,7 @@ import { crearOrdenConPrestaciones, anularOrden } from "../../src/main/services/
 import { generarComprobante, guardarTamanoImpresionComprobante, construirHtmlComprobante } from "../../src/main/services/comprobanteService";
 import { obtenerOrden } from "../../src/main/db/repositories/ordenesRepo";
 import { obtenerSaldos } from "../../src/main/db/repositories/movimientosRepo";
+import { formatearMoneda } from "../../src/main/utils/formatShared";
 
 // Stub: no genera un PDF real (no hay Electron/BrowserWindow en el test),
 // solo simula la escritura para poder probar el resto de la lógica.
@@ -255,5 +256,79 @@ describe("comprobanteService", () => {
     expect(html).toContain("@page { size: 105mm 148.5mm; margin: 0; }");
     expect(html).not.toContain("border-left: 1px dashed");
     expect(html).not.toContain("border-top: 1px dashed");
+  });
+
+  // Saldo anterior / saldo total en el comprobante (pedido 2026-11-27):
+  // el ticket entregado muestra cuánto debía ANTES de esta factura y
+  // cuánto debe EN TOTAL ahora, ya con esta factura incluida — congelado
+  // en el momento de generarse, nunca recalculado después.
+  describe("saldo anterior y saldo total del comprobante", () => {
+    it("la primera orden de un odontólogo nuevo no tiene saldo anterior, y el total es el de la propia orden", async () => {
+      const { db, usuarioId } = ctx;
+      const orden = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
+      const comprobante = await generarComprobante(db, orden.id, usuarioId, pdfFalso);
+
+      expect(comprobante.saldoAnteriorCentavos).toBe(0);
+      expect(comprobante.saldoTotalCentavos).toBe(2200000);
+    });
+
+    it("una segunda orden el mismo mes suma al total, pero el saldo anterior sigue en 0", async () => {
+      const { db, usuarioId } = ctx;
+      const orden1 = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
+      await generarComprobante(db, orden1.id, usuarioId, pdfFalso);
+
+      const orden2 = await crearOrdenDePrueba([{ prestacionId: carillaId, cantidad: 1, piezasFdi: [21] }]);
+      const comprobante2 = await generarComprobante(db, orden2.id, usuarioId, pdfFalso);
+
+      expect(comprobante2.saldoAnteriorCentavos).toBe(0);
+      expect(comprobante2.saldoTotalCentavos).toBe(2200000 + 800000);
+    });
+
+    it("una deuda de un mes anterior sin pagar aparece como saldo anterior en la factura nueva, sumada al total", async () => {
+      const { db, usuarioId } = ctx;
+
+      // Factura vieja, sin pagar — se la "envejece" a mano a una fecha de
+      // emisión bien anterior (no se puede lograr con el flujo normal,
+      // que siempre emite "ahora"), simulando que quedó pendiente de un
+      // mes ya cerrado.
+      const ordenVieja = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
+      const comprobanteViejo = await generarComprobante(db, ordenVieja.id, usuarioId, pdfFalso);
+      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", ["2000-01-15", comprobanteViejo.id]);
+
+      const ordenNueva = await crearOrdenDePrueba([{ prestacionId: carillaId, cantidad: 1, piezasFdi: [21] }]);
+      const comprobanteNuevo = await generarComprobante(db, ordenNueva.id, usuarioId, pdfFalso);
+
+      expect(comprobanteNuevo.saldoAnteriorCentavos).toBe(2200000);
+      expect(comprobanteNuevo.saldoTotalCentavos).toBe(2200000 + 800000);
+    });
+
+    it("el HTML real muestra 'Saldo anterior' y 'Saldo pendiente' con los valores congelados del comprobante", async () => {
+      const { db, usuarioId } = ctx;
+      const ordenVieja = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
+      const comprobanteViejo = await generarComprobante(db, ordenVieja.id, usuarioId, pdfFalso);
+      await db.query("UPDATE comprobantes SET fecha_emision = $1 WHERE id = $2", ["2000-01-15", comprobanteViejo.id]);
+
+      const ordenNueva = await crearOrdenDePrueba([{ prestacionId: carillaId, cantidad: 1, piezasFdi: [21] }]);
+      const comprobanteNuevo = await generarComprobante(db, ordenNueva.id, usuarioId, pdfFalso);
+
+      const { html } = await construirHtmlComprobante(db, comprobanteNuevo.id);
+      expect(html).toContain("Saldo anterior");
+      expect(html).toContain(formatearMoneda(2200000, "ARS"));
+      expect(html).toContain("Saldo pendiente");
+      expect(html).toContain(formatearMoneda(3000000, "ARS"));
+    });
+
+    it("un comprobante histórico (de antes de que existiera este campo, saldos en null) cae al comportamiento de siempre", async () => {
+      const { db, usuarioId } = ctx;
+      const orden = await crearOrdenDePrueba([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [11] }]);
+      const comprobante = await generarComprobante(db, orden.id, usuarioId, pdfFalso);
+      await db.query("UPDATE comprobantes SET saldo_anterior_centavos = NULL, saldo_total_centavos = NULL WHERE id = $1", [
+        comprobante.id
+      ]);
+
+      const { html } = await construirHtmlComprobante(db, comprobante.id);
+      expect(html).toContain(formatearMoneda(0, "ARS"));
+      expect(html).toContain(formatearMoneda(2200000, "ARS"));
+    });
   });
 });

@@ -9,6 +9,8 @@ interface FilaComprobante {
   pdf_path: string | null;
   anulado: number;
   laboratorio_nombre: string | null;
+  saldo_anterior_centavos: number | null;
+  saldo_total_centavos: number | null;
 }
 
 function mapear(f: FilaComprobante): Comprobante {
@@ -19,23 +21,51 @@ function mapear(f: FilaComprobante): Comprobante {
     fechaEmision: f.fecha_emision,
     pdfPath: f.pdf_path,
     anulado: f.anulado === 1,
-    laboratorioNombre: f.laboratorio_nombre
+    laboratorioNombre: f.laboratorio_nombre,
+    saldoAnteriorCentavos: f.saldo_anterior_centavos,
+    saldoTotalCentavos: f.saldo_total_centavos
   };
 }
 
 export async function insertarComprobante(
   db: Queryable,
-  data: { numero: string; ordenId: number; creadoPor: number; laboratorioNombre: string | null }
+  data: {
+    numero: string;
+    ordenId: number;
+    creadoPor: number;
+    laboratorioNombre: string | null;
+    saldoAnteriorCentavos: number;
+    saldoTotalCentavos: number;
+  }
 ): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    "INSERT INTO comprobantes (numero, orden_id, creado_por, laboratorio_nombre) VALUES ($1, $2, $3, $4) RETURNING id",
-    [data.numero, data.ordenId, data.creadoPor, data.laboratorioNombre]
+    `INSERT INTO comprobantes (numero, orden_id, creado_por, laboratorio_nombre, saldo_anterior_centavos, saldo_total_centavos)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [data.numero, data.ordenId, data.creadoPor, data.laboratorioNombre, data.saldoAnteriorCentavos, data.saldoTotalCentavos]
   );
   return rows[0].id;
 }
 
 export async function setPdfPath(db: Queryable, id: number, pdfPath: string | null): Promise<void> {
   await db.query("UPDATE comprobantes SET pdf_path = $1 WHERE id = $2", [pdfPath, id]);
+}
+
+/** Completa los saldos recién calculados (ver generarComprobante) — se
+ * hace en un segundo paso porque calcularlos necesita que el propio
+ * comprobante (con su fecha_emision real) y su movimiento DEBE ya
+ * existan en la base. Nunca se vuelve a llamar después: estos valores
+ * quedan congelados para siempre, igual que el resto del comprobante. */
+export async function actualizarSaldosComprobante(
+  db: Queryable,
+  id: number,
+  saldoAnteriorCentavos: number,
+  saldoTotalCentavos: number
+): Promise<void> {
+  await db.query("UPDATE comprobantes SET saldo_anterior_centavos = $1, saldo_total_centavos = $2 WHERE id = $3", [
+    saldoAnteriorCentavos,
+    saldoTotalCentavos,
+    id
+  ]);
 }
 
 export async function obtenerComprobante(db: Queryable, id: number): Promise<Comprobante | null> {

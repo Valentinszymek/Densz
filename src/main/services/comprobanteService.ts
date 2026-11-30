@@ -12,9 +12,11 @@ import {
   obtenerComprobante,
   obtenerComprobantePorOrden,
   setPdfPath,
+  actualizarSaldosComprobante,
   anularComprobanteDb
 } from "../db/repositories/comprobantesRepo";
 import { registrarMovimientoDebe, anularMovimientoDeOrden } from "../db/repositories/movimientosRepo";
+import { calcularBloquesMes } from "./cuentaService";
 import {
   generarHtmlComprobante,
   ANCHO_HOJA_MM,
@@ -137,7 +139,12 @@ export async function construirHtmlComprobante(
     },
     odontologoNombre: orden.odontologoNombre ?? "",
     clinicaNombre: orden.clinicaNombre,
-    pacienteNombreCompleto: orden.pacienteNombreCompleto ?? ""
+    pacienteNombreCompleto: orden.pacienteNombreCompleto ?? "",
+    // Comprobantes generados antes de que existiera este campo (`null`):
+    // mismo comportamiento de siempre (0 / el total de la propia orden),
+    // nunca se recalcula en vivo — ver el comentario en generarComprobante.
+    saldoAnteriorCentavos: comprobante.saldoAnteriorCentavos ?? 0,
+    saldoTotalCentavos: comprobante.saldoTotalCentavos ?? orden.totalCentavos
   });
 
   return { html, comprobante, tamanoPagina };
@@ -220,19 +227,33 @@ export async function generarComprobante(
     // propio todavía", así que no se muestra como "By Densz".
     const nombreConfigurado = await getConfig(db, "laboratorio.nombre");
     const laboratorioNombre = nombreConfigurado && nombreConfigurado.trim() !== "Densz" ? nombreConfigurado.trim() : null;
-    const id = await insertarComprobante(db, { numero, ordenId, creadoPor: usuarioId, laboratorioNombre });
-    await marcarFacturada(db, ordenId);
+    // La deuda es de la clínica cuando la OT quedó congelada con una
+    // (§6) — el profesional que la realizó sigue disponible en
+    // orden.odontologoId (siempre se guarda), aunque el titular del
+    // movimiento sea la clínica.
+    const titular = { odontologoId: orden.clinicaId ? null : orden.odontologoId, clinicaId: orden.clinicaId };
+
+    // Se inserta con los saldos en 0/total-de-la-orden como placeholder —
+    // calcularlos de verdad (ver más abajo) necesita que este mismo
+    // comprobante YA exista (con su fecha_emision real) y que el
+    // movimiento DEBE de abajo también exista, así que se completan con
+    // un UPDATE un par de líneas más abajo, en la misma transacción.
+    const id = await insertarComprobante(db, {
+      numero,
+      ordenId,
+      creadoPor: usuarioId,
+      laboratorioNombre,
+      saldoAnteriorCentavos: 0,
+      saldoTotalCentavos: orden.totalCentavos
+    });
+
     // Un total en $0 (ej. una repetición sin cargo) no genera deuda: la
     // tabla prohíbe movimientos de $0 a propósito. El comprobante se
     // genera igual, solo que sin impacto en la cuenta corriente.
     if (orden.totalCentavos > 0) {
-      // La deuda es de la clínica cuando la OT quedó congelada con una
-      // (§6) — el profesional que la realizó sigue disponible en
-      // orden.odontologoId (siempre se guarda), aunque el titular del
-      // movimiento sea la clínica.
       await registrarMovimientoDebe(db, {
-        odontologoId: orden.clinicaId ? null : orden.odontologoId,
-        clinicaId: orden.clinicaId,
+        odontologoId: titular.odontologoId,
+        clinicaId: titular.clinicaId,
         ordenId,
         importeCentavos: orden.totalCentavos,
         moneda: orden.moneda,
@@ -240,6 +261,31 @@ export async function generarComprobante(
         descripcion: `Orden ${orden.numero}${orden.clinicaId ? ` — ${orden.odontologoNombre}` : ""}`
       });
     }
+    await marcarFacturada(db, ordenId);
+
+    // Se congela acá (nunca se recalcula después, ni siquiera al volver a
+    // generar el PDF) cuánto debía ANTES de este mes y cuánto debe EN
+    // TOTAL ahora, ya con esta orden incluida — pedido del dueño del
+    // producto para que el ticket que se entrega muestre esos dos números
+    // tal como estaban en el momento real de la entrega, sin que cambien
+    // después si se registran pagos (eso ya lo muestra Cuentas, en vivo).
+    // Reutiliza calcularBloquesMes (misma función que ya usa Cuentas y el
+    // PDF de resumen mensual) para no tener una cuenta distinta para lo
+    // mismo. El período se toma de `fecha_emision` del comprobante (no de
+    // `orden.fechaTrabajo`) porque "trabajos facturados de este mes" se
+    // define siempre por la fecha de EMISIÓN del comprobante, no por la
+    // fecha del trabajo (ver el comentario de calcularSaldoAnteriorAlPeriodo
+    // en movimientosRepo.ts) — con esto ya calculado y el movimiento DEBE
+    // recién registrado, calcularBloquesMes ve esta orden como facturada.
+    const comprobanteRecienCreado = (await obtenerComprobante(db, id))!;
+    const anioEmision = Number(comprobanteRecienCreado.fechaEmision.slice(0, 4));
+    const mesEmision = Number(comprobanteRecienCreado.fechaEmision.slice(5, 7));
+    const bloques = await calcularBloquesMes(db, titular, anioEmision, mesEmision);
+    const bloque = bloques.find((b) => b.moneda === orden.moneda);
+    const saldoAnteriorCentavos = bloque?.saldoAnteriorCentavos ?? 0;
+    const saldoTotalCentavos = bloque?.saldoPendienteCentavos ?? orden.totalCentavos;
+    await actualizarSaldosComprobante(db, id, saldoAnteriorCentavos, saldoTotalCentavos);
+
     return id;
   });
 

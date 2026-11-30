@@ -31,6 +31,13 @@ export interface DatosComprobanteHtml {
   /** Si la OT es de un profesional de una clínica, se muestra CLÍNICA + PROFESIONAL (§7). */
   clinicaNombre: string | null;
   pacienteNombreCompleto: string;
+  /** Saldo pendiente de meses ANTERIORES al de esta orden, y saldo
+   * pendiente TOTAL (ese saldo anterior + todo lo de este mes, esta
+   * orden incluida) — ya resueltos/congelados por quien llama (ver
+   * comprobanteService.ts); esta plantilla no calcula nada, solo
+   * muestra lo que le llega. */
+  saldoAnteriorCentavos: number;
+  saldoTotalCentavos: number;
   /** Preferencia del laboratorio (Configuración → Tamaño de impresión).
    * Determina el tamaño de página que este documento declara en su propio
    * `@page` — ver el comentario largo más abajo sobre por qué esto tiene
@@ -143,14 +150,6 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
       </div>`
     )
     .join("");
-
-  // Cada comprobante se genera junto con la orden recién facturada, antes
-  // de cualquier pago (los pagos en Densz se registran contra la cuenta
-  // corriente general, no contra una orden puntual) — por eso "Total
-  // pagado" y "Saldo pendiente" son siempre estos dos valores fijos en el
-  // momento de generación del documento, igual que el resto de sus datos.
-  const totalPagadoCentavos = 0;
-  const saldoPendienteCentavos = d.orden.totalCentavos;
 
   return `<!doctype html>
 <html lang="es">
@@ -340,11 +339,11 @@ export function generarHtmlComprobante(d: DatosComprobanteHtml): string {
   <div class="pago-card">
     <div class="pago-celda">
       ${ICONO_MONEDAS}
-      <div><div class="pago-label">Total pagado</div><div class="pago-valor">${formatearMoneda(totalPagadoCentavos, moneda)}</div></div>
+      <div><div class="pago-label">Saldo anterior</div><div class="pago-valor">${formatearMoneda(d.saldoAnteriorCentavos, moneda)}</div></div>
     </div>
     <div class="pago-celda">
       ${ICONO_BILLETERA}
-      <div><div class="pago-label">Saldo pendiente</div><div class="pago-valor">${formatearMoneda(saldoPendienteCentavos, moneda)}</div></div>
+      <div><div class="pago-label">Saldo pendiente</div><div class="pago-valor">${formatearMoneda(d.saldoTotalCentavos, moneda)}</div></div>
     </div>
   </div>
 

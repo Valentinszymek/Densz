@@ -281,6 +281,14 @@ export interface Comprobante {
   /** Nombre del laboratorio congelado al generar este comprobante — `null`
    * en comprobantes generados antes de que existiera este campo. */
   laboratorioNombre: string | null;
+  /** Saldo pendiente de meses ANTERIORES al de esta orden, y saldo
+   * pendiente TOTAL (ese saldo anterior + todo lo de este mes, esta orden
+   * incluida) — ambos congelados en el momento de generar el comprobante,
+   * igual que el resto de sus datos (nunca cambian después, aunque se
+   * registren pagos más adelante). `null` en comprobantes generados antes
+   * de que existiera este campo. */
+  saldoAnteriorCentavos: number | null;
+  saldoTotalCentavos: number | null;
 }
 
 export interface ComprobanteListado extends Comprobante {

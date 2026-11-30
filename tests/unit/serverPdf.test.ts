@@ -64,7 +64,9 @@ describe("server/pdf (Puppeteer)", () => {
       odontologoNombre: "Dr. Prueba",
       clinicaNombre: null,
       pacienteNombreCompleto: "Paciente de Prueba",
-      tamanoPagina: "ticket"
+      tamanoPagina: "ticket",
+      saldoAnteriorCentavos: 0,
+      saldoTotalCentavos: 500000
     });
 
     const outputPath = path.join(dirTemporal, "comprobante-test.pdf");
