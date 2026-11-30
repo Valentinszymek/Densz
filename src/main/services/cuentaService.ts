@@ -8,6 +8,7 @@ import {
   listarDeudasManualesDelPeriodo,
   listarSaldosTodos,
   listarSaldosClinicasTodas,
+  calcularSaldosPorMesAgrupadoTodos,
   type TitularCuenta
 } from "../db/repositories/movimientosRepo";
 import { listarPagos, listarPagosClinica } from "../db/repositories/pagosRepo";
@@ -185,20 +186,20 @@ export async function calcularPendientePuroDeMes(
 
 /** Las monedas a mostrar son las del candidato (listarSaldosTodos, ya
  * existente) — las mismas que ya se mostraban en la lista de toda la
- * vida — nunca las de `calcularBloquesMes`, que solo trae una moneda si
- * tuvo actividad o saldo arrastrado HASTA este mes puntual: una moneda
- * con historial pero ya saldada antes de este mes no aparecería ahí, y
- * esa fila/moneda desaparecería de la lista sin que nadie lo pidiera —
- * esto solo cambia qué NÚMEROS se muestran, nunca quién se muestra. */
-function saldosPorMesDesdeCandidato(candidato: SaldoPorMoneda[], bloques: BloqueCuentaMoneda[]): SaldoPorMesMoneda[] {
+ * vida — nunca solo las que aparecen en `porTitular`, que solo trae una
+ * moneda si tuvo actividad hasta este mes puntual: una moneda con
+ * historial pero ya saldada antes de este mes no aparecería ahí, y esa
+ * fila/moneda desaparecería de la lista sin que nadie lo pidiera — esto
+ * solo cambia qué NÚMEROS se muestran, nunca quién se muestra. */
+function saldosPorMesDesdeCandidato(
+  candidato: SaldoPorMoneda[],
+  porTitular: Map<Moneda, { mesAnteriorCentavos: number; mesActualCentavos: number }> | undefined
+): SaldoPorMesMoneda[] {
   return candidato.map((cs): SaldoPorMesMoneda => {
-    const bloque = bloques.find((b) => b.moneda === cs.moneda);
-    return {
-      moneda: cs.moneda,
-      mesAnteriorCentavos: bloque?.saldoAnteriorCentavos ?? 0,
-      mesActualCentavos: bloque ? bloque.totalTrabajosCentavos + bloque.totalDeudasManualesCentavos - bloque.totalPagosCentavos : 0,
-      totalCentavos: bloque?.saldoPendienteCentavos ?? 0
-    };
+    const c = porTitular?.get(cs.moneda);
+    const mesAnteriorCentavos = c?.mesAnteriorCentavos ?? 0;
+    const mesActualCentavos = c?.mesActualCentavos ?? 0;
+    return { moneda: cs.moneda, mesAnteriorCentavos, mesActualCentavos, totalCentavos: mesAnteriorCentavos + mesActualCentavos };
   });
 }
 
@@ -206,33 +207,28 @@ function saldosPorMesDesdeCandidato(candidato: SaldoPorMoneda[], bloques: Bloque
  * Lista de Cuentas (pantalla principal) — en vez del acumulado de toda la
  * vida, ahora por mes: cuánto debía de antes ("mes anterior"), cuánto es
  * propio de este mes ("mes actual") y el total — en vivo, para el mes
- * real de hoy, reutilizando calcularBloquesMes (la MISMA función que ya
- * usan el comprobante y la pantalla de un odontólogo puntual — nunca una
- * cuenta distinta para lo mismo). Se arranca de la lista de quienes
- * alguna vez tuvieron movimiento (listarSaldosTodos, ya existente) para
- * saber A QUIÉN y QUÉ MONEDAS mostrar, igual que antes — sus importes de
- * ahí (acumulado de toda la vida) no se usan para nada más.
+ * real de hoy. A propósito NO llama a calcularBloquesMes una vez por
+ * odontólogo (eso hacía una ronda completa de consultas por cada uno —
+ * con pocos candidatos como las clínicas no se nota, pero con muchos
+ * odontólogos reales se vuelve lentísimo, confirmado en producción
+ * 2026-11-30): usa calcularSaldosPorMesAgrupadoTodos, que resuelve
+ * TODOS los titulares en 2 consultas en bloque sin importar cuántos
+ * haya. Se arranca de la lista de quienes alguna vez tuvieron movimiento
+ * (listarSaldosTodos, ya existente) para saber A QUIÉN y QUÉ MONEDAS
+ * mostrar, igual que antes — sus importes de ahí (acumulado de toda la
+ * vida) no se usan para nada más.
  */
 export async function listarSaldosPorMesTodosOdontologos(
   db: Queryable,
   anio: number,
   mes: number
 ): Promise<SaldoOdontologoPorMesConNombre[]> {
-  const candidatos = await listarSaldosTodos(db);
-  // Uno por uno, NUNCA todos en paralelo (Promise.all): todo este pedido
-  // comparte una única conexión real (ver attachTenantDb) — con pocos
-  // candidatos (ej. clínicas) no se nota, pero con muchos odontólogos
-  // satura esa conexión con cientos de consultas a la vez y se vuelve
-  // lentísimo (confirmado en producción, 2026-11-30). calcularBloquesMes
-  // sigue haciendo SUS 4 consultas en paralelo puertas adentro (eso sí
-  // está probado y es rápido) — el límite es no apilar un odontólogo
-  // sobre otro.
-  const resultados: SaldoOdontologoPorMesConNombre[] = [];
-  for (const c of candidatos) {
-    const bloques = await calcularBloquesMes(db, { odontologoId: c.odontologoId, clinicaId: null }, anio, mes);
-    resultados.push({ odontologoId: c.odontologoId, odontologoNombre: c.odontologoNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) });
-  }
-  return resultados;
+  const [candidatos, porTitular] = await Promise.all([listarSaldosTodos(db), calcularSaldosPorMesAgrupadoTodos(db, "odontologo", anio, mes)]);
+  return candidatos.map((c) => ({
+    odontologoId: c.odontologoId,
+    odontologoNombre: c.odontologoNombre,
+    saldos: saldosPorMesDesdeCandidato(c.saldos, porTitular.get(c.odontologoId))
+  }));
 }
 
 /** Ver el comentario de listarSaldosPorMesTodosOdontologos. */
@@ -241,13 +237,15 @@ export async function listarSaldosPorMesTodasClinicas(
   anio: number,
   mes: number
 ): Promise<SaldoClinicaPorMesConNombre[]> {
-  const candidatos = await listarSaldosClinicasTodas(db);
-  const resultados: SaldoClinicaPorMesConNombre[] = [];
-  for (const c of candidatos) {
-    const bloques = await calcularBloquesMes(db, { odontologoId: null, clinicaId: c.clinicaId }, anio, mes);
-    resultados.push({ clinicaId: c.clinicaId, clinicaNombre: c.clinicaNombre, saldos: saldosPorMesDesdeCandidato(c.saldos, bloques) });
-  }
-  return resultados;
+  const [candidatos, porTitular] = await Promise.all([
+    listarSaldosClinicasTodas(db),
+    calcularSaldosPorMesAgrupadoTodos(db, "clinica", anio, mes)
+  ]);
+  return candidatos.map((c) => ({
+    clinicaId: c.clinicaId,
+    clinicaNombre: c.clinicaNombre,
+    saldos: saldosPorMesDesdeCandidato(c.saldos, porTitular.get(c.clinicaId))
+  }));
 }
 
 async function generarResumen(

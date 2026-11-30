@@ -587,6 +587,88 @@ export async function calcularSaldoAnteriorAlPeriodo(
   return saldos;
 }
 
+/** Mes anterior / mes actual, por titular y moneda, para TODOS los
+ * odontólogos o TODAS las clínicas a la vez — la versión en bloque de
+ * `calcularSaldoAnteriorAlPeriodo` + el "mes actual" puro, pensada para
+ * la lista de Cuentas (pantalla principal). Hacer esto titular por
+ * titular (llamando calcularBloquesMes una vez por cada uno) funciona
+ * para pocos candidatos, pero con muchos odontólogos reales apila
+ * cientos de consultas sobre la única conexión del pedido y se vuelve
+ * lentísimo (confirmado en producción, 2026-11-30) — acá en cambio son
+ * SIEMPRE 2 consultas (una de DEBE, una de HABER), sin importar cuántos
+ * titulares haya, agrupadas por titular y por "antes/actual" con un
+ * CASE. Misma lógica exacta que calcularSaldoAnteriorAlPeriodo (DEBE:
+ * fecha de emisión del comprobante, o la propia fecha si es una deuda
+ * manual sin orden; HABER: el mes ELEGIDO al cobrar, con la fecha como
+ * respaldo si no tiene) — nunca una cuenta distinta para lo mismo. */
+export async function calcularSaldosPorMesAgrupadoTodos(
+  db: Queryable,
+  tipo: "odontologo" | "clinica",
+  anio: number,
+  mes: number
+): Promise<Map<number, Map<Moneda, { mesAnteriorCentavos: number; mesActualCentavos: number }>>> {
+  const col = tipo === "clinica" ? "clinica_id" : "odontologo_id";
+  const limite = primerDiaDelMes(anio, mes);
+  const limiteSiguiente = mes === 12 ? `${anio + 1}-01-01` : primerDiaDelMes(anio, mes + 1);
+
+  const [{ rows: debe }, { rows: haber }] = await Promise.all([
+    db.query<{ titular_id: number; moneda: Moneda; periodo: "antes" | "actual"; total: number }>(
+      `SELECT m.${col} AS titular_id, m.moneda,
+              CASE WHEN COALESCE(c.fecha_emision, m.fecha) < $1 THEN 'antes' ELSE 'actual' END AS periodo,
+              SUM(m.importe_centavos) AS total
+       FROM movimientos_cuenta m
+       LEFT JOIN comprobantes c ON c.orden_id = m.orden_id
+       WHERE m.tipo = 'debe' AND m.anulado = 0 AND m.${col} IS NOT NULL
+         AND COALESCE(c.fecha_emision, m.fecha) < $2
+       GROUP BY m.${col}, m.moneda, periodo`,
+      [limite, limiteSiguiente]
+    ),
+    db.query<{ titular_id: number; moneda: Moneda; periodo: "antes" | "actual"; total: number }>(
+      `SELECT ${col} AS titular_id, moneda,
+              CASE
+                WHEN (periodo_anio IS NOT NULL AND (periodo_anio, periodo_mes) < ($2, $3))
+                     OR (periodo_anio IS NULL AND fecha < $1) THEN 'antes'
+                ELSE 'actual'
+              END AS periodo,
+              SUM(importe_centavos) AS total
+       FROM movimientos_cuenta
+       WHERE tipo = 'haber' AND anulado = 0 AND ${col} IS NOT NULL
+         AND (
+           (periodo_anio IS NOT NULL AND (periodo_anio, periodo_mes) <= ($2, $3))
+           OR (periodo_anio IS NULL AND fecha < $4)
+         )
+       GROUP BY ${col}, moneda, periodo`,
+      [limite, anio, mes, limiteSiguiente]
+    )
+  ]);
+
+  const resultado = new Map<number, Map<Moneda, { mesAnteriorCentavos: number; mesActualCentavos: number }>>();
+  function celda(titularId: number, moneda: Moneda) {
+    let porTitular = resultado.get(titularId);
+    if (!porTitular) {
+      porTitular = new Map();
+      resultado.set(titularId, porTitular);
+    }
+    let c = porTitular.get(moneda);
+    if (!c) {
+      c = { mesAnteriorCentavos: 0, mesActualCentavos: 0 };
+      porTitular.set(moneda, c);
+    }
+    return c;
+  }
+  for (const d of debe) {
+    const c = celda(d.titular_id, d.moneda);
+    if (d.periodo === "antes") c.mesAnteriorCentavos += Number(d.total);
+    else c.mesActualCentavos += Number(d.total);
+  }
+  for (const h of haber) {
+    const c = celda(h.titular_id, h.moneda);
+    if (h.periodo === "antes") c.mesAnteriorCentavos -= Number(h.total);
+    else c.mesActualCentavos -= Number(h.total);
+  }
+  return resultado;
+}
+
 /** Deudas agregadas a mano (sin ninguna orden detrás — ver deudaService.ts)
  * fechadas DENTRO del período pedido — el complemento de
  * `calcularSaldoAnteriorAlPeriodo` (que ya suma las de ANTES del período).
