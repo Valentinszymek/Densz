@@ -341,8 +341,8 @@ export const webApi: DenszApi = {
   // igual patrón que exportGenerar/postBlob), descargado directo como
   // cualquier archivo del navegador. El nombre real lo manda el servidor
   // (Content-Disposition), nunca se arma del lado del cliente.
-  cuentasGenerarResumenesLote: async (items) => {
-    const { blob, nombreArchivo } = await postBlob("/cuentas/resumenes/lote", { items });
+  cuentasGenerarResumenesLote: async (items, periodo) => {
+    const { blob, nombreArchivo } = await postBlob("/cuentas/resumenes/lote", { items, periodo });
     const url = URL.createObjectURL(blob);
     const enlace = document.createElement("a");
     enlace.href = url;

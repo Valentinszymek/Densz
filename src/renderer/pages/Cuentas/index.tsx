@@ -7,9 +7,17 @@ import { Input } from "../../components/ui/Input";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { SelectorMes } from "../../components/ui/SelectorMes";
 import { useSaldosPorMesTodos, useSaldosPorMesTodasClinicas, useGenerarResumenesLote } from "../../features/cuentas/hooks";
 import { formatearMoneda } from "../../lib/format";
 import type { ItemLoteResumenDto } from "@shared/types/ipc-contracts";
+
+function hoy() {
+  const ahora = new Date();
+  return { anio: ahora.getFullYear(), mes: ahora.getMonth() + 1 };
+}
+
+const NOMBRES_MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 
 function claveItem(item: ItemLoteResumenDto): string {
   return `${item.tipo}:${item.id}`;
@@ -25,6 +33,11 @@ export default function Cuentas() {
   // seleccionados" los junta a todos en un único ZIP, sin importar de
   // qué tabla vino cada uno.
   const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
+  // El mes del RESUMEN a generar — independiente del mes que muestra la
+  // tabla de arriba (que siempre es el actual, a propósito): pedido
+  // explícito para poder generar, ej., el de noviembre estando ya en
+  // diciembre, sin tener que esperar ni cambiar nada más.
+  const [periodoLote, setPeriodoLote] = useState(hoy);
   const generarLote = useGenerarResumenesLote();
 
   // Filtro de interfaz: los saldos ya vienen calculados del backend, acá
@@ -72,7 +85,7 @@ export default function Cuentas() {
       const [tipo, id] = clave.split(":");
       return { tipo: tipo as ItemLoteResumenDto["tipo"], id: Number(id) };
     });
-    generarLote.mutate(items);
+    generarLote.mutate({ items, periodo: periodoLote });
   }
 
   return (
@@ -82,10 +95,15 @@ export default function Cuentas() {
         description="Lo que debe cada odontólogo y cada clínica este mes, por moneda — mes anterior, mes actual y total."
         actions={
           seleccionados.size > 0 ? (
-            <Button onClick={generarSeleccionados} disabled={generarLote.isPending}>
-              <FileDown size={16} />
-              {generarLote.isPending ? "Generando…" : `Generar resumen mensual de los seleccionados (${seleccionados.size})`}
-            </Button>
+            <div className="flex items-center gap-2">
+              <SelectorMes anio={periodoLote.anio} mes={periodoLote.mes} onChange={(anio, mes) => setPeriodoLote({ anio, mes })} />
+              <Button onClick={generarSeleccionados} disabled={generarLote.isPending}>
+                <FileDown size={16} />
+                {generarLote.isPending
+                  ? "Generando…"
+                  : `Generar resumen de ${NOMBRES_MES_CORTO[periodoLote.mes - 1]} ${periodoLote.anio} (${seleccionados.size})`}
+              </Button>
+            </div>
           ) : undefined
         }
       />

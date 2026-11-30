@@ -151,7 +151,8 @@ export function useImprimirEstadoDeCuentaClinica() {
 
 export function useGenerarResumenesLote() {
   return useMutation({
-    mutationFn: (items: ItemLoteResumenDto[]) => window.densz.cuentasGenerarResumenesLote(items),
+    mutationFn: ({ items, periodo }: { items: ItemLoteResumenDto[]; periodo: PeriodoMesDto }) =>
+      window.densz.cuentasGenerarResumenesLote(items, periodo),
     onSuccess: (resultado) => {
       if (resultado === null) return; // Canceló el diálogo de guardar (solo escritorio) — no es un error.
       toast({ titulo: "Resúmenes generados", descripcion: "Revisá el ZIP descargado — si alguno falló, lo avisa adentro.", tono: "exito" });

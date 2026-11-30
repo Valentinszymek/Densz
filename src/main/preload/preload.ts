@@ -124,7 +124,7 @@ const api: DenszApi = {
   cuentasListarResumenes: (odontologoId) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_LISTAR_RESUMENES, odontologoId),
   cuentasListarResumenesClinica: (clinicaId) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_LISTAR_RESUMENES_CLINICA, clinicaId),
   cuentasVerPdfResumen: (resumenId) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_VER_PDF_RESUMEN, resumenId),
-  cuentasGenerarResumenesLote: (items) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_GENERAR_RESUMENES_LOTE, items),
+  cuentasGenerarResumenesLote: (items, periodo) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_GENERAR_RESUMENES_LOTE, items, periodo),
   cuentasTienePagos: (titular) => ipcRenderer.invoke(IPC_CHANNELS.CUENTAS_TIENE_PAGOS, titular),
 
   pagosListar: (odontologoId) => ipcRenderer.invoke(IPC_CHANNELS.PAGOS_LISTAR, odontologoId),

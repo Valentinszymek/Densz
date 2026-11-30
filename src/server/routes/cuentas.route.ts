@@ -272,35 +272,37 @@ export function crearRouterCuentas(db: Pool): Router {
     }
   });
 
-  // "Generar resumen mensual de los seleccionados" en Cuentas — SIEMPRE
-  // el mes real de hoy (nunca se elige otro acá, a propósito: pedido
-  // explícito). Un solo ZIP con un PDF por cada uno; si alguno falla no
-  // frena a los demás (ver generarResumenesLoteWeb). Auditado UNA vez
-  // por la tanda entera (no uno por generación — cada generación
-  // individual que sí salió bien ya quedó auditada adentro de
-  // generarResumenOdontologoWeb/ClinicaWeb vía la auditoría normal? No:
-  // esas NO auditan por su cuenta, la auditoría la arma siempre quien
-  // llama — ver las dos rutas de arriba — así que acá se arma una sola
-  // entrada de auditoría resumiendo toda la tanda).
+  // "Generar resumen mensual de los seleccionados" en Cuentas — el mes lo
+  // elige quien lo pide (pedido explícito, 2026-12: antes era siempre el
+  // mes real de hoy, pero hace falta poder generar el de un mes anterior
+  // sin tener que esperar o cambiar nada más). Un solo ZIP con un PDF por
+  // cada uno; si alguno falla no frena a los demás (ver
+  // generarResumenesLoteWeb). Auditado UNA vez por la tanda entera (no
+  // uno por generación — generarResumenOdontologoWeb/ClinicaWeb NO
+  // auditan por su cuenta, la auditoría la arma siempre quien llama, ver
+  // las dos rutas de arriba — así que acá se arma una sola entrada
+  // resumiendo toda la tanda).
   router.post("/resumenes/lote", ...requiereCuentas, async (req, res) => {
     const db = (req as unknown as RequestConTenantDb).db;
     try {
       const items = esquemaItemsLote.parse(req.body.items);
+      const periodo = esquemaPeriodo.parse(req.body.periodo);
       const usuarioId = (req as unknown as RequestConSesion).sesion.usuarioId;
-      const resultado = await generarResumenesLoteWeb(db, items, usuarioId);
+      const resultado = await generarResumenesLoteWeb(db, items, periodo.anio, periodo.mes, usuarioId);
       await registrarAuditoria(db, {
         usuarioId,
         accion: "generar_resumen_mensual_lote",
         entidad: "cuentas",
         entidadId: null,
         detalle: {
+          anio: periodo.anio,
+          mes: periodo.mes,
           pedidos: items.length,
           generados: resultado.generados,
           fallidos: resultado.fallidos
         }
       });
-      const ahora = new Date();
-      const nombreZip = `resumenes-mensuales-${ahora.getUTCFullYear()}-${String(ahora.getUTCMonth() + 1).padStart(2, "0")}.zip`;
+      const nombreZip = `resumenes-mensuales-${periodo.anio}-${String(periodo.mes).padStart(2, "0")}.zip`;
       res.setHeader("Content-Type", "application/zip");
       res.setHeader("Content-Disposition", `attachment; filename="${nombreZip}"`);
       res.send(resultado.zip);

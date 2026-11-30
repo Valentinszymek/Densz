@@ -474,7 +474,7 @@ export interface DenszApi {
    * nombrado); si alguno falla no frena a los demás. En la web devuelve
    * el nombre del archivo descargado; en escritorio, la ruta donde se
    * guardó (o `null` si se canceló el diálogo de guardar). */
-  cuentasGenerarResumenesLote: (items: ItemLoteResumenDto[]) => Promise<string | null>;
+  cuentasGenerarResumenesLote: (items: ItemLoteResumenDto[], periodo: PeriodoMesDto) => Promise<string | null>;
   cuentasTienePagos: (titular: { odontologoId?: number | null; clinicaId?: number | null }) => Promise<boolean>;
 
   pagosListar: (odontologoId: number) => Promise<Pago[]>;

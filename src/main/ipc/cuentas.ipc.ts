@@ -56,9 +56,8 @@ export function registrarHandlersCuentas(): void {
   // export.ipc.ts: el diálogo nativo de "Guardar como" va ANTES de pedirle
   // nada al servidor, así nunca se genera (ni se descarga) un ZIP entero
   // si la persona cancela.
-  ipcMain.handle(IPC_CHANNELS.CUENTAS_GENERAR_RESUMENES_LOTE, async (_e, items: ItemLoteResumenDto[]) => {
-    const ahora = new Date();
-    const nombreSugerido = `resumenes-mensuales-${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}.zip`;
+  ipcMain.handle(IPC_CHANNELS.CUENTAS_GENERAR_RESUMENES_LOTE, async (_e, items: ItemLoteResumenDto[], periodo: PeriodoMesDto) => {
+    const nombreSugerido = `resumenes-mensuales-${periodo.anio}-${String(periodo.mes).padStart(2, "0")}.zip`;
     const resultado = await dialog.showSaveDialog({
       title: "Guardar resúmenes mensuales",
       defaultPath: nombreSugerido,
@@ -66,7 +65,7 @@ export function registrarHandlersCuentas(): void {
     });
     if (resultado.canceled || !resultado.filePath) return null;
 
-    const { buffer } = await apiClient.postBuffer("/cuentas/resumenes/lote", { items });
+    const { buffer } = await apiClient.postBuffer("/cuentas/resumenes/lote", { items, periodo });
     fs.writeFileSync(resultado.filePath, buffer);
 
     shell.showItemInFolder(resultado.filePath);

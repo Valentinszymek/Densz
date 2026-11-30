@@ -212,10 +212,10 @@ const MAX_ITEMS_LOTE = 300;
 
 /**
  * Genera el resumen mensual de VARIOS odontólogos/clínicas de una — el
- * mismo mes para todos, siempre el real de hoy — y devuelve un único ZIP
- * con un PDF por cada uno, ya nombrado "Nombre - Mes Año.pdf". Reutiliza
- * SIN modificar generarResumenOdontologoWeb/generarResumenClinicaWeb (el
- * mismo camino, ya probado, que usa "Generar resumen" de a uno) — esto
+ * mismo mes elegido para todos (nunca se infiere solo) — y devuelve un
+ * único ZIP con un PDF por cada uno, ya nombrado "Nombre - Mes Año.pdf".
+ * Reutiliza SIN modificar generarResumenOdontologoWeb/generarResumenClinicaWeb
+ * (el mismo camino, ya probado, que usa "Generar resumen" de a uno) — esto
  * solo los recorre y los junta.
  *
  * Uno por uno, NUNCA en paralelo: cada generación ya es pesada (PDF real
@@ -231,6 +231,8 @@ const MAX_ITEMS_LOTE = 300;
 export async function generarResumenesLoteWeb(
   db: Pool | PoolClient,
   items: ItemLoteResumen[],
+  anio: number,
+  mes: number,
   usuarioId: number
 ): Promise<ResultadoLoteResumenes> {
   if (items.length === 0) {
@@ -240,9 +242,6 @@ export async function generarResumenesLoteWeb(
     throw new DenszError(`No se puede generar más de ${MAX_ITEMS_LOTE} resúmenes de una vez.`);
   }
 
-  const ahora = new Date();
-  const anio = ahora.getUTCFullYear();
-  const mes = ahora.getUTCMonth() + 1;
   const etiquetaPeriodo = `${NOMBRES_MES[mes - 1]} ${anio}`;
 
   const zip = new JSZip();

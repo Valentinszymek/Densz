@@ -311,7 +311,10 @@ describe("HTTP /cuentas", () => {
         .set("Cookie", cookieAdmin)
         .buffer(true)
         .parse(parseBinario)
-        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }] });
+        .send({
+          items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }],
+          periodo: { anio: ANIO_TEST, mes: MES_TEST }
+        });
 
       expect(res.status).toBe(200);
       expect(res.headers["content-type"]).toBe("application/zip");
@@ -346,7 +349,10 @@ describe("HTTP /cuentas", () => {
         .set("Cookie", cookieAdmin)
         .buffer(true)
         .parse(parseBinario)
-        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "odontologo", id: 999999999 }] });
+        .send({
+          items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "odontologo", id: 999999999 }],
+          periodo: { anio: ANIO_TEST, mes: MES_TEST }
+        });
 
       expect(res.status).toBe(200);
       expect(res.headers["content-type"]).toBe("application/zip");
@@ -358,9 +364,38 @@ describe("HTTP /cuentas", () => {
       await request(app)
         .post("/cuentas/resumenes/lote")
         .set("Cookie", cookieAdmin)
-        .send({ items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }] });
+        .send({
+          items: [{ tipo: "odontologo", id: odontologoId }, { tipo: "clinica", id: clinicaId }],
+          periodo: { anio: ANIO_TEST, mes: MES_TEST }
+        });
       const despues = await ctx.db.query("SELECT COUNT(*) c FROM auditoria WHERE accion = 'generar_resumen_mensual_lote'");
       expect(Number(despues.rows[0].c)).toBe(Number(antes.rows[0].c) + 1);
+    });
+
+    // Pedido explícito 2026-12: poder generar el resumen de OTRO mes (no
+    // el actual) sin tener que esperar ni cambiar nada más.
+    it("respeta el mes elegido (no siempre 'ahora') — el nombre del ZIP y la auditoría quedan con ESE mes", async () => {
+      const mesElegido = MES_TEST === 1 ? 12 : MES_TEST - 1;
+      const anioElegido = MES_TEST === 1 ? ANIO_TEST - 1 : ANIO_TEST;
+
+      const res = await request(app)
+        .post("/cuentas/resumenes/lote")
+        .set("Cookie", cookieAdmin)
+        .buffer(true)
+        .parse(parseBinario)
+        .send({ items: [{ tipo: "odontologo", id: odontologoId }], periodo: { anio: anioElegido, mes: mesElegido } });
+
+      expect(res.status).toBe(200);
+      expect(res.headers["content-disposition"]).toContain(
+        `resumenes-mensuales-${anioElegido}-${String(mesElegido).padStart(2, "0")}.zip`
+      );
+
+      const auditoria = await ctx.db.query(
+        "SELECT detalle FROM auditoria WHERE accion = 'generar_resumen_mensual_lote' ORDER BY id DESC LIMIT 1"
+      );
+      const detalle = JSON.parse(auditoria.rows[0].detalle);
+      expect(detalle.anio).toBe(anioElegido);
+      expect(detalle.mes).toBe(mesElegido);
     });
   });
 

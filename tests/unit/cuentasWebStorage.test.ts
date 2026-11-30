@@ -337,6 +337,8 @@ describe("generarResumenesLoteWeb (ZIP de varios resúmenes a la vez)", () => {
         { tipo: "odontologo", id: odontologoId },
         { tipo: "clinica", id: clinicaId }
       ],
+      ANIO_TEST,
+      MES_TEST,
       ctx.usuarioId
     );
 
@@ -361,6 +363,8 @@ describe("generarResumenesLoteWeb (ZIP de varios resúmenes a la vez)", () => {
         { tipo: "odontologo", id: odontologoId },
         { tipo: "odontologo", id: idInexistente }
       ],
+      ANIO_TEST,
+      MES_TEST,
       ctx.usuarioId
     );
 
@@ -376,7 +380,7 @@ describe("generarResumenesLoteWeb (ZIP de varios resúmenes a la vez)", () => {
 
   it("rechaza una selección vacía con un mensaje claro, sin llamar a Storage ni a Puppeteer", async () => {
     const { generarResumenesLoteWeb } = await import("../../src/server/cuentasWeb");
-    await expect(generarResumenesLoteWeb(ctx.db, [], ctx.usuarioId)).rejects.toThrow(/seleccion/i);
+    await expect(generarResumenesLoteWeb(ctx.db, [], ANIO_TEST, MES_TEST, ctx.usuarioId)).rejects.toThrow(/seleccion/i);
     expect(subirDocumentoMock).not.toHaveBeenCalled();
     expect(generarPdfDesdeHtmlWebMock).not.toHaveBeenCalled();
   });
@@ -404,6 +408,8 @@ describe("generarResumenesLoteWeb (ZIP de varios resúmenes a la vez)", () => {
         { tipo: "odontologo", id: odontologoId },
         { tipo: "odontologo", id: otroOdontologoMismoNombre }
       ],
+      ANIO_TEST,
+      MES_TEST,
       ctx.usuarioId
     );
 
