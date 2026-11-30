@@ -116,6 +116,62 @@ describe("HTTP /trabajos", () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
+  // Pedido explícito (2026-11-30): antes un solo buscador mezclaba
+  // paciente/odontólogo/N° de OT en un OR — buscar "Gonzalo" devolvía
+  // tanto al paciente Gonzalo como al odontólogo Gonzalo, aunque fueran
+  // casos sin relación. Ahora son 3 filtros separados, cada uno busca
+  // SOLO en lo suyo.
+  it("GET /trabajos con odontologoBusqueda nunca devuelve una OT que solo coincide por el nombre del PACIENTE", async () => {
+    const { db } = ctx;
+    const listaId = await idListaGeneral(db);
+    const odontologoGonzalo = await crearOdontologo(db, { nombre: "Gonzalo Pérez", listaPrecioId: listaId });
+
+    const otDelPacienteGonzalo = await request(app)
+      .post("/trabajos")
+      .set("Cookie", cookieAdmin)
+      .send(datosOrdenValida({ pacienteNombreCompleto: "Gonzalo Fernández" }));
+    expect(otDelPacienteGonzalo.status).toBe(201);
+
+    const otDelOdontologoGonzalo = await request(app)
+      .post("/trabajos")
+      .set("Cookie", cookieAdmin)
+      .send(datosOrdenValida({ odontologoId: odontologoGonzalo, pacienteNombreCompleto: "Otro Paciente Cualquiera" }));
+    expect(otDelOdontologoGonzalo.status).toBe(201);
+
+    const res = await request(app).get("/trabajos").query({ odontologoBusqueda: "Gonzalo" }).set("Cookie", cookieAdmin);
+    expect(res.status).toBe(200);
+    const ids = res.body.map((o: { id: number }) => o.id);
+    expect(ids).toContain(otDelOdontologoGonzalo.body.id);
+    expect(ids).not.toContain(otDelPacienteGonzalo.body.id);
+  });
+
+  it("GET /trabajos con pacienteBusqueda y odontologoBusqueda juntos combina con AND (las dos tienen que coincidir)", async () => {
+    const { db } = ctx;
+    const listaId = await idListaGeneral(db);
+    const odontologoAndTest = await crearOdontologo(db, { nombre: "Dra. Combinada Test", listaPrecioId: listaId });
+
+    const otQueCoincideLasDos = await request(app)
+      .post("/trabajos")
+      .set("Cookie", cookieAdmin)
+      .send(datosOrdenValida({ odontologoId: odontologoAndTest, pacienteNombreCompleto: "Paciente Combinado AND" }));
+    expect(otQueCoincideLasDos.status).toBe(201);
+
+    const otQueSoloCoincideUna = await request(app)
+      .post("/trabajos")
+      .set("Cookie", cookieAdmin)
+      .send(datosOrdenValida({ odontologoId: odontologoAndTest, pacienteNombreCompleto: "Alguien Distinto" }));
+    expect(otQueSoloCoincideUna.status).toBe(201);
+
+    const res = await request(app)
+      .get("/trabajos")
+      .query({ odontologoBusqueda: "Combinada Test", pacienteBusqueda: "Combinado AND" })
+      .set("Cookie", cookieAdmin);
+    expect(res.status).toBe(200);
+    const ids = res.body.map((o: { id: number }) => o.id);
+    expect(ids).toContain(otQueCoincideLasDos.body.id);
+    expect(ids).not.toContain(otQueSoloCoincideUna.body.id);
+  });
+
   // --- 2. GET detalle autenticado ---
   it("GET /trabajos/:id devuelve el detalle con sesión válida", async () => {
     const creada = await request(app).post("/trabajos").set("Cookie", cookieAdmin).send(datosOrdenValida());

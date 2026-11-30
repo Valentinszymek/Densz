@@ -29,7 +29,9 @@ const esquemaFiltro = z.object({
   estado: z.enum(["pendiente_facturar", "facturado", "anulado"]).optional(),
   desde: z.string().optional(),
   hasta: z.string().optional(),
-  busqueda: z.string().optional(),
+  pacienteBusqueda: z.string().optional(),
+  odontologoBusqueda: z.string().optional(),
+  numeroBusqueda: z.string().optional(),
   limite: z.coerce.number().int().positive().optional()
 }) satisfies z.ZodType<FiltroOrdenes>;
 

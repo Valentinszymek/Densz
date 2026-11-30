@@ -32,15 +32,21 @@ export default function Trabajos() {
   const clinicaId = params.get("clinica") ? Number(params.get("clinica")) : undefined;
   const pacienteId = params.get("paciente") ? Number(params.get("paciente")) : undefined;
 
-  const [busquedaCruda, setBusquedaCruda] = useState("");
-  const busqueda = useDebouncedValue(busquedaCruda, 200);
+  const [pacienteCrudo, setPacienteCrudo] = useState("");
+  const [odontologoCrudo, setOdontologoCrudo] = useState("");
+  const [numeroCrudo, setNumeroCrudo] = useState("");
+  const pacienteBusqueda = useDebouncedValue(pacienteCrudo, 200);
+  const odontologoBusqueda = useDebouncedValue(odontologoCrudo, 200);
+  const numeroBusqueda = useDebouncedValue(numeroCrudo, 200);
   const [estado, setEstado] = useState<EstadoOrden | "">("");
 
   const { data: ordenes, isLoading } = useOrdenes({
     odontologoId,
     clinicaId,
     pacienteId,
-    busqueda,
+    pacienteBusqueda,
+    odontologoBusqueda,
+    numeroBusqueda,
     estado: estado || undefined
   });
 
@@ -59,15 +65,18 @@ export default function Trabajos() {
         }
       />
 
-      <div className="flex items-center gap-3 mb-4">
-        <div className="relative max-w-sm w-full">
+      <div className="flex items-center gap-3 mb-4 flex-wrap">
+        <div className="relative w-56">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
-          <Input
-            value={busquedaCruda}
-            onChange={(e) => setBusquedaCruda(e.target.value)}
-            placeholder="Buscar por N° de OT, paciente u odontólogo…"
-            className="pl-9"
-          />
+          <Input value={pacienteCrudo} onChange={(e) => setPacienteCrudo(e.target.value)} placeholder="Paciente…" className="pl-9" />
+        </div>
+        <div className="relative w-56">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
+          <Input value={odontologoCrudo} onChange={(e) => setOdontologoCrudo(e.target.value)} placeholder="Odontólogo…" className="pl-9" />
+        </div>
+        <div className="relative w-44">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-carbon/35" />
+          <Input value={numeroCrudo} onChange={(e) => setNumeroCrudo(e.target.value)} placeholder="N° de orden…" className="pl-9" />
         </div>
         <select
           value={estado}

@@ -63,8 +63,13 @@ export interface FiltroOrdenes {
   estado?: EstadoOrden;
   desde?: string;
   hasta?: string;
-  /** Busca por N° de OT, nombre de paciente o nombre de odontólogo. */
-  busqueda?: string;
+  /** Tres campos separados, cada uno busca SOLO en el suyo (nunca todos
+   * mezclados en un OR) — a propósito, para no confundir ej. un paciente
+   * llamado "Gonzalo" con un odontólogo también llamado "Gonzalo" (pedido
+   * explícito, 2026-11-30). Los que se mandan se combinan con AND. */
+  pacienteBusqueda?: string;
+  odontologoBusqueda?: string;
+  numeroBusqueda?: string;
   limite?: number;
 }
 
@@ -95,19 +100,17 @@ export async function listarOrdenes(db: Queryable, filtro: FiltroOrdenes = {}): 
     params.push(filtro.hasta);
     sql += ` AND o.fecha_trabajo <= $${params.length}`;
   }
-  if (filtro.busqueda?.trim()) {
-    const like = `%${filtro.busqueda.trim()}%`;
-    params.push(like);
-    const i1 = params.length;
-    params.push(like);
-    const i2 = params.length;
-    params.push(like);
-    const i3 = params.length;
-    sql += ` AND (
-      o.numero ILIKE $${i1}
-      OR od.nombre ILIKE $${i2}
-      OR (pa.nombre || ' ' || COALESCE(pa.apellido, '')) ILIKE $${i3}
-    )`;
+  if (filtro.numeroBusqueda?.trim()) {
+    params.push(`%${filtro.numeroBusqueda.trim()}%`);
+    sql += ` AND o.numero ILIKE $${params.length}`;
+  }
+  if (filtro.odontologoBusqueda?.trim()) {
+    params.push(`%${filtro.odontologoBusqueda.trim()}%`);
+    sql += ` AND od.nombre ILIKE $${params.length}`;
+  }
+  if (filtro.pacienteBusqueda?.trim()) {
+    params.push(`%${filtro.pacienteBusqueda.trim()}%`);
+    sql += ` AND (pa.nombre || ' ' || COALESCE(pa.apellido, '')) ILIKE $${params.length}`;
   }
   sql += " ORDER BY o.fecha_trabajo DESC, o.id DESC";
   if (filtro.limite) {

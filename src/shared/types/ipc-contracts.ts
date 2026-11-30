@@ -683,7 +683,11 @@ export interface FiltroOrdenesDto {
   estado?: EstadoOrden;
   desde?: string;
   hasta?: string;
-  busqueda?: string;
+  /** Tres campos separados, cada uno busca SOLO en el suyo (nunca todos
+   * mezclados en un OR) — se combinan con AND los que se manden. */
+  pacienteBusqueda?: string;
+  odontologoBusqueda?: string;
+  numeroBusqueda?: string;
   limite?: number;
 }
 
