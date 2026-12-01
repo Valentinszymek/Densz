@@ -688,6 +688,55 @@ describe("editarOrdenConPrestaciones", () => {
     ).rejects.toThrow(/no existe/i);
   });
 
+  it("BUG real 2026-12-01 — editar una OT facturada y cambiarle el titular recalcula el desglose congelado del comprobante (mes anterior/total) para la cuenta NUEVA, no la vieja", async () => {
+    const { db, usuarioId } = ctx;
+
+    // El titular original ("Juramento") ya tenía una deuda de un mes
+    // anterior, igual que en el caso real reportado.
+    const ordenVieja = await crearYFacturar([{ prestacionId: coronaId, cantidad: 1, piezasFdi: [] }]); // $90.000, enero
+    expect((await obtenerSaldos(db, odontologoId))[0].saldoCentavos).toBe(900000);
+
+    // Un segundo odontólogo ("Claudia Montero") arranca sin ninguna deuda.
+    const claudiaId = await crearOdontologo(db, { nombre: "Claudia Montero", listaPrecioId: listaId });
+    expect(await obtenerSaldos(db, claudiaId)).toEqual([]);
+
+    // Se factura una OT de prueba para "Juramento" (mismo mes que la deuda
+    // de arriba, ya que el período del comprobante se toma de fecha_emision,
+    // que generarComprobante fija con la fecha real de hoy).
+    const ordenPrueba = await crearYFacturar([{ prestacionId: pmmaId, cantidad: 1, piezasFdi: [] }]); // $50.000
+    const comprobanteAntes = (await obtenerComprobantePorOrden(db, ordenPrueba.id))!;
+    // Antes de editar: el desglose congelado corresponde a la cuenta de
+    // "Juramento", con TODA su deuda pendiente (la OT vieja $90.000 más
+    // esta OT de prueba $50.000 — mismo mes real, así que todo cae en
+    // "mes actual", sin saldo anterior).
+    expect(comprobanteAntes.saldoAnteriorCentavos).toBe(0);
+    expect(comprobanteAntes.saldoTotalCentavos).toBe(1400000); // 900.000 (vieja) + 500.000 (prueba)
+
+    // Se edita la OT de prueba para pasarla de "Juramento" a "Claudia
+    // Montero" — igual que el reporte real del usuario.
+    await editarOrdenConPrestaciones(db, ordenPrueba.id, {
+      odontologoId: claudiaId,
+      pacienteNombreCompleto: "Paciente de Claudia",
+      fechaTrabajo: ordenPrueba.fechaTrabajo,
+      prestaciones: [{ prestacionId: modelo3dId, cantidad: 1, piezasFdi: [] }], // $25.000
+      editadoPor: usuarioId
+    });
+
+    // El comprobante de la OT editada tiene que reflejar AHORA la cuenta de
+    // Claudia Montero (sin ninguna deuda previa, saldoAnterior = 0) y NO
+    // seguir mostrando la cuenta de Juramento.
+    const comprobanteDespues = (await obtenerComprobantePorOrden(db, ordenPrueba.id))!;
+    expect(comprobanteDespues.saldoAnteriorCentavos).toBe(0);
+    expect(comprobanteDespues.mesesAnterioresCentavos).toEqual([]);
+    expect(comprobanteDespues.saldoTotalCentavos).toBe(250000); // solo la deuda nueva de Claudia
+
+    // La cuenta de Juramento no quedó, por error, con la deuda de la OT
+    // movida — sigue siendo únicamente su deuda vieja original.
+    const saldosJuramento = await obtenerSaldos(db, odontologoId);
+    expect(saldosJuramento[0].saldoCentavos).toBe(900000);
+    void ordenVieja;
+  });
+
   it("clínicas con profesionales: editar mueve la deuda a la clínica del odontólogo elegido, no al odontólogo", async () => {
     const { db, usuarioId } = ctx;
     // Se prueba a través de la relación odontólogo→clínica ya existente en

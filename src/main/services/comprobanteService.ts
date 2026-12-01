@@ -389,6 +389,42 @@ export async function generarComprobante(
   return (await obtenerComprobante(pool, comprobanteId))!;
 }
 
+/**
+ * Recalcula el desglose congelado (mes(es) anterior(es) / mes actual /
+ * total — ver generarComprobante) de un comprobante YA EXISTENTE, para
+ * el titular y la moneda ACTUALES de su orden. Se llama después de
+ * editar una OT ya facturada que cambió de odontólogo, clínica, importe
+ * o moneda (ver editarOrdenConPrestaciones en ordenService.ts) — bug
+ * real encontrado 2026-12-01: ese desglose se congela una sola vez al
+ * generar el comprobante, y editar la OT después (ej. pasarla de una
+ * clínica a otro odontólogo) actualizaba todo lo demás pero dejaba este
+ * desglose mostrando la cuenta VIEJA, ya sin relación con la OT. Nunca
+ * toca `fecha_emision` ni ningún otro dato — el mes sigue siendo el de
+ * cuando se facturó, solo cambia DE QUIÉN es la cuenta que se mide. Si
+ * la orden no tiene comprobante (nunca se facturó), no hace nada.
+ */
+export async function recalcularSaldosComprobantePorOrden(
+  db: Queryable,
+  ordenId: number,
+  titular: { odontologoId: number | null; clinicaId: number | null },
+  moneda: Moneda,
+  ordenTotalCentavos: number
+): Promise<void> {
+  const comprobante = await obtenerComprobantePorOrden(db, ordenId);
+  if (!comprobante) return;
+
+  const anioEmision = Number(comprobante.fechaEmision.slice(0, 4));
+  const mesEmision = Number(comprobante.fechaEmision.slice(5, 7));
+  const bloques = await calcularBloquesMes(db, titular, anioEmision, mesEmision);
+  const bloque = bloques.find((b) => b.moneda === moneda);
+  const saldoAnteriorCentavos = bloque?.saldoAnteriorCentavos ?? 0;
+  const saldoTotalCentavos = bloque?.saldoPendienteCentavos ?? ordenTotalCentavos;
+  const mesesAnteriores =
+    saldoAnteriorCentavos !== 0 ? await calcularMesesAnteriores(db, titular, moneda, anioEmision, mesEmision, saldoAnteriorCentavos) : [];
+
+  await actualizarSaldosComprobante(db, comprobante.id, { saldoAnteriorCentavos, saldoTotalCentavos, mesesAnteriores });
+}
+
 export async function anularComprobantePorOrden(db: Queryable, ordenId: number, usuarioId: number): Promise<void> {
   const comprobante = await obtenerComprobantePorOrden(db, ordenId);
   if (comprobante && !comprobante.anulado) {

@@ -22,7 +22,7 @@ import {
   type TitularCuenta
 } from "../db/repositories/movimientosRepo";
 import { eliminarComprobantePorOrden, obtenerComprobantePorOrden } from "../db/repositories/comprobantesRepo";
-import { anularComprobantePorOrden } from "./comprobanteService";
+import { anularComprobantePorOrden, recalcularSaldosComprobantePorOrden } from "./comprobanteService";
 import { registrarAuditoria } from "../db/repositories/auditoriaRepo";
 import { DenszError } from "../utils/errors";
 import type { Orden, Moneda } from "../../shared/types/entities";
@@ -407,6 +407,13 @@ export async function editarOrdenConPrestaciones(pool: Queryable, ordenId: numbe
             descripcion
           });
         }
+
+        // El comprobante (si ya se generó uno para esta orden) congela su
+        // desglose mes anterior/mes actual al momento de generarse — si
+        // cambió el titular, importe o moneda, ese desglose quedaría
+        // apuntando a la cuenta VIEJA. Se recalcula para la cuenta y
+        // moneda actuales, sin tocar fecha_emision (bug real, 2026-12-01).
+        await recalcularSaldosComprobantePorOrden(db, ordenId, nuevoTitular, lista.moneda, totalCentavos);
       }
     }
 
