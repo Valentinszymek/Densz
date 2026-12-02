@@ -100,6 +100,7 @@ describe("server/pdf (Puppeteer)", () => {
           trabajos: [],
           pagosDelMes: [],
           deudasManuales: [],
+          historialPagos: [],
           saldoAnteriorCentavos: 0,
           totalTrabajosCentavos: 500000,
           totalDeudasManualesCentavos: 0,

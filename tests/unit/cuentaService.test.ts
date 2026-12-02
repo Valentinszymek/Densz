@@ -509,6 +509,59 @@ describe("cuentaService", () => {
     expect(noviembreArs.saldoPendienteCentavos).toBe(80000 + 4390000);
   });
 
+  // Pedido real 2026-12-02: el resumen mensual tiene que mostrar, al pie,
+  // TODOS los pagos históricos del odontólogo y a qué mes se acreditó cada
+  // uno — para que no parezca que "falta" un pago cuando en realidad se
+  // repartió entre meses (caso real: Ramiro Moreno, Oct $320/Nov $540).
+  it("calcularBloquesMes.historialPagos incluye TODOS los pagos (no solo los de este mes), ordenados del más viejo al más nuevo por el mes acreditado", async () => {
+    ctx = await createTestDbConUsuario();
+    const { db, usuarioId } = ctx as TestDb & { usuarioId: number };
+    const listaId = await idListaGeneral(db);
+    const odontologoId = await crearOdontologo(db, { nombre: "Dr. Ramiro Moreno", listaPrecioId: listaId });
+    const titular = { odontologoId, clinicaId: null };
+    const medioPagoId = (await listarMediosPago(db))[0].id;
+
+    await registrarDeuda(db, { odontologoId, importeCentavos: 32000, moneda: "USD", fecha: "2026-10-05", descripcion: "Trabajo de octubre" }, usuarioId);
+    await registrarDeuda(db, { odontologoId, importeCentavos: 54000, moneda: "USD", fecha: "2026-11-10", descripcion: "Trabajo de noviembre" }, usuarioId);
+    // Dos pagos de UN MISMO cobro real, repartidos a mano entre los dos
+    // meses que cubría (el patrón exacto que pidió el dueño del producto).
+    await registrarPago(
+      db,
+      { odontologoId, fecha: "2026-11-02", importeCentavos: 20000, moneda: "USD", medioPagoId, periodoAnio: 2026, periodoMes: 10 },
+      usuarioId
+    );
+    await registrarPago(
+      db,
+      { odontologoId, fecha: "2026-11-02", importeCentavos: 10000, moneda: "USD", medioPagoId, periodoAnio: 2026, periodoMes: 11 },
+      usuarioId
+    );
+    // Un pago viejo, de antes de que existiera periodoAnio/periodoMes
+    // (simulado con NULL directo) — tiene que seguir apareciendo en el
+    // historial, usando el mes de su propia fecha como respaldo.
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO pagos (odontologo_id, fecha, importe_centavos, moneda, medio_pago_id, creado_por, periodo_anio, periodo_mes)
+       VALUES ($1, '2026-09-01', 500, 'USD', $2, $3, NULL, NULL) RETURNING id`,
+      [odontologoId, medioPagoId, usuarioId]
+    );
+    expect(rows[0].id).toBeGreaterThan(0);
+
+    const bloquesNoviembre = await calcularBloquesMes(db, titular, 2026, 11);
+    const usd = bloquesNoviembre.find((b) => b.moneda === "USD")!;
+
+    // pagosDelMes (noviembre) solo trae el pago de periodoMes=11.
+    expect(usd.pagosDelMes).toHaveLength(1);
+    expect(usd.pagosDelMes[0].importeCentavos).toBe(10000);
+
+    // historialPagos trae los TRES, del más viejo al más nuevo según el
+    // mes acreditado: el viejo sin período (sep, por su fecha), el de
+    // octubre, el de noviembre.
+    expect(usd.historialPagos).toHaveLength(3);
+    expect(usd.historialPagos.map((p) => p.importeCentavos)).toEqual([500, 20000, 10000]);
+    expect(usd.historialPagos[0].periodoAnio).toBeNull();
+    expect(usd.historialPagos[1].periodoMes).toBe(10);
+    expect(usd.historialPagos[2].periodoMes).toBe(11);
+  });
+
   it("listarDesglosePorMes devuelve el pendiente real de cada mes, no el total mezclado", async () => {
     ctx = await createTestDbConUsuario();
     const { db, usuarioId } = ctx as TestDb & { usuarioId: number };

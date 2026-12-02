@@ -59,6 +59,27 @@ function filaPago(p: Pago): string {
     </tr>`;
 }
 
+/** A qué mes quedó acreditado un pago — mismo criterio de respaldo (mes de
+ * `fecha`) que usa cuentaService.ts para los pagos sin período asignado,
+ * así nunca se muestra un mes distinto al que de verdad se usó para calcular
+ * saldos. */
+function mesAcreditadoLabel(p: Pago): string {
+  const anio = p.periodoAnio ?? Number(p.fecha.slice(0, 4));
+  const mes = p.periodoMes ?? Number(p.fecha.slice(5, 7));
+  const nombre = NOMBRES_MES[mes - 1] ?? String(mes);
+  return `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} ${anio}`;
+}
+
+function filaHistorialPago(p: Pago): string {
+  return `
+    <tr class="${p.anulado ? "anulado" : ""}">
+      <td>${formatearFecha(p.fecha)}</td>
+      <td>${p.medioPagoNombre ?? "—"}${p.anulado ? " (anulado)" : ""}</td>
+      <td>${mesAcreditadoLabel(p)}</td>
+      <td class="num">${formatearMoneda(p.importeCentavos, p.moneda)}</td>
+    </tr>`;
+}
+
 function filaDeudaManual(m: MovimientoCuenta): string {
   return `
     <tr>
@@ -80,6 +101,7 @@ function bloqueHtml(b: BloqueCuentaMoneda, mostrarProfesional: boolean): string 
   // a mes, esto es excepcional (se carga normalmente una única vez).
   const hayDeudasManuales = b.deudasManuales.length > 0;
   const filasDeudasManuales = b.deudasManuales.map(filaDeudaManual).join("");
+  const filasHistorialPagos = b.historialPagos.map(filaHistorialPago).join("");
 
   return `
   <div class="bloque-moneda">
@@ -114,6 +136,12 @@ function bloqueHtml(b: BloqueCuentaMoneda, mostrarProfesional: boolean): string 
     <table>
       <thead><tr><th>Fecha</th><th>Medio de pago</th><th class="num">Importe</th></tr></thead>
       <tbody>${filasPagos || '<tr><td colspan="3" class="vacio">Sin pagos registrados este mes.</td></tr>'}</tbody>
+    </table>
+
+    <h3>Historial completo de pagos — con el mes al que se acreditó cada uno</h3>
+    <table>
+      <thead><tr><th>Fecha</th><th>Medio de pago</th><th>Mes acreditado</th><th class="num">Importe</th></tr></thead>
+      <tbody>${filasHistorialPagos || '<tr><td colspan="4" class="vacio">Sin pagos registrados.</td></tr>'}</tbody>
     </table>
   </div>`;
 }

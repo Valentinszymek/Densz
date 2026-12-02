@@ -58,6 +58,14 @@ function esPagoDelPeriodo(pago: Pago, anio: number, mes: number): boolean {
   return esDelPeriodo(pago.fecha, anio, mes);
 }
 
+/** A qué mes quedó acreditado un pago, para ordenar/mostrar el historial
+ * completo — mismo criterio de respaldo que `esPagoDelPeriodo` (ver ahí)
+ * para los pagos de antes de que existiera `periodoAnio`/`periodoMes`. */
+function periodoEfectivoDePago(pago: Pago): { anio: number; mes: number } {
+  if (pago.periodoAnio != null && pago.periodoMes != null) return { anio: pago.periodoAnio, mes: pago.periodoMes };
+  return { anio: Number(pago.fecha.slice(0, 4)), mes: Number(pago.fecha.slice(5, 7)) };
+}
+
 /**
  * El cálculo completo de un período para un titular: por cada moneda con
  * actividad (o con saldo previo), saldo anterior + trabajos del mes (sin
@@ -101,6 +109,15 @@ export async function calcularBloquesMes(db: Queryable, titular: TitularCuenta, 
     const totalPagos = pagosMoneda.filter((p) => !p.anulado).reduce((acc, p) => acc + p.importeCentavos, 0);
     const totalDeudasManuales = deudasManualesMoneda.reduce((acc, d) => acc + d.importeCentavos, 0);
     const saldoAnterior = saldoAnteriorPorMoneda.get(moneda) ?? 0;
+    const historialPagosMoneda = todosLosPagos
+      .filter((p) => p.moneda === moneda)
+      .sort((a, b) => {
+        const pa = periodoEfectivoDePago(a);
+        const pb = periodoEfectivoDePago(b);
+        if (pa.anio !== pb.anio) return pa.anio - pb.anio;
+        if (pa.mes !== pb.mes) return pa.mes - pb.mes;
+        return a.fecha.localeCompare(b.fecha);
+      });
     return {
       moneda,
       trabajos: trabajosMoneda,
@@ -110,7 +127,8 @@ export async function calcularBloquesMes(db: Queryable, titular: TitularCuenta, 
       totalTrabajosCentavos: totalTrabajos,
       totalDeudasManualesCentavos: totalDeudasManuales,
       totalPagosCentavos: totalPagos,
-      saldoPendienteCentavos: saldoAnterior + totalTrabajos + totalDeudasManuales - totalPagos
+      saldoPendienteCentavos: saldoAnterior + totalTrabajos + totalDeudasManuales - totalPagos,
+      historialPagos: historialPagosMoneda
     };
   });
 }

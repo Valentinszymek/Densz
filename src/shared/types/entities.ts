@@ -458,6 +458,13 @@ export interface BloqueCuentaMoneda {
   totalDeudasManualesCentavos: number;
   totalPagosCentavos: number;
   saldoPendienteCentavos: number;
+  /** TODOS los pagos históricos del titular en esta moneda (no solo los de
+   * este mes — ver `pagosDelMes`), ordenados del más viejo al más nuevo
+   * por el mes al que se acreditaron. Pedido explícito del dueño del
+   * producto (2026-12-02): que el resumen mensual muestre, al pie, cada
+   * pago que hizo el odontólogo/clínica y a qué mes se acreditó, para que
+   * quede clarísimo que no "falta" nada — solo se repartió entre meses. */
+  historialPagos: Pago[];
 }
 
 /** Registro congelado de un resumen mensual ya generado — los totales
